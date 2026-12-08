@@ -2139,8 +2139,8 @@ function baselineDailyEvidence(R){
   const method=analysis?.method_id?[analysis.method_id,analysis.method_version?'version '+analysis.method_version:''].filter(Boolean).join(' · '):'';
   const technical=analysis?'<p>'+esc([method,n0(analysis.observed_days)+' eligible business dates',n0(analysis.missing_days)+' dates without readings'].filter(Boolean).join(' · '))+'.</p>'
     +'<p>Fits use elapsed calendar days and eligible daily readings. Dates without readings retain their calendar spacing and supply no observed value to the fit.</p>'
-    +(diagnostics?'<p>'+esc(n0(diagnostics.consecutive_pairs)+' consecutive residual pairs. Lag-one residual correlation: '
-      +(Number.isFinite(diagnostics.lag_one_residual_correlation)?displayNumber(diagnostics.lag_one_residual_correlation,3):'unavailable'))+'.</p>':''):'';
+    +(diagnostics?'<p>'+esc(n0(diagnostics.consecutive_pairs)+' consecutive residual pairs. Lag-one residual correlation '
+      +correlationReading(diagnostics.lag_one_residual_correlation,diagnostics.lag_one_residual_strength))+'.</p>':''):'';
   const landmarks=fit&&Object.keys(fit.landmarks||{}).length?'<h4>Historical trend details</h4><ul>'
     +historicalLandmarkFacts(fit).map(fact=>'<li>'+esc(fact)+'</li>').join('')
     +(leveling?'<li>'+esc('The fitted trend averaged '+historicalReading(leveling.average)+' from '+historicalDate(leveling.date)
@@ -2610,8 +2610,9 @@ function runReferenceLayers(spans,{id,trace,left,right,top,bottom,low,high,y,wid
   const bands=[...inside,...tails].sort((a,b)=>b.from-a.from);
   const stops=bands.flatMap(({from,to,color})=>[to,from].map(value=>`<stop offset="${(high-value)/(high-low)}" style="stop-color:${color}"/>`)).join('');
   const upper=y(end),lower=y(start),head=Math.min(15,(lower-upper)/2);
-  const topHead=dailyScope&&!Number.isFinite(visible.upper)?0:head;
-  const bottomHead=dailyScope&&!Number.isFinite(visible.lower)?0:head;
+  const useBoundHeads=dailyScope&&showBounds;
+  const topHead=useBoundHeads&&!Number.isFinite(visible.upper)?0:head;
+  const bottomHead=useBoundHeads&&!Number.isFinite(visible.lower)?0:head;
   const vertices=scaleArrowVertices(upper,lower,topHead,bottomHead,18,9.5,14.5);
   const arrow=upper===lower?`<path class="dt-spec-point" d="M8.5 ${upper}H27.5" stroke="var(--emerald-700)" stroke-width="2"/>`
    :`<polygon class="dt-direction-arrow" points="${vertices.map(point=>point.join(',')).join(' ')}" fill="url(#${gradient})"/>`;
@@ -2621,11 +2622,11 @@ function runReferenceLayers(spans,{id,trace,left,right,top,bottom,low,high,y,wid
   }).join('');
   const target=showLabels&&Number.isFinite(ref.target)?`<g class="dt-target-scale-caption"><rect class="dt-target-midpoint" x="0" y="${y(ref.target)-7}" width="36" height="14" rx="4"/><text class="dt-target-scale-label" x="18" y="${y(ref.target)+3}" text-anchor="middle">${esc(chartNumber(ref.target))}</text></g>`:'';
   defs.push(`<linearGradient id="${gradient}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${top}" y2="${bottom}">${stops}</linearGradient><clipPath id="${clip}"><rect x="${x1}" y="${top-2}" width="${x2-x1}" height="${bottom-top+4}"/></clipPath>`);
-  const label=[Number.isFinite(ref.target)?'Target '+dailyValue(ref.target):'',dailySpecification(ref)==='—'?'':'Specification '+dailySpecification(ref)].filter(Boolean).join(' · ');
-  const visibleReference=showBounds||Number.isFinite(ref.target);
-  const access=dailyScope&&visibleReference?' tabindex="0" '+readingDetailAttributes(historicalReferenceDetail(ref,dailyScope))
-    :' aria-label="'+esc(label)+'"';
-  scales.push(`<g class="dt-target-scale" transform="translate(${railX} 0)"${Number.isFinite(ref.target)?` data-target="${ref.target}"`:''} ${visibleReference?'role="img"'+access:'aria-hidden="true"'}${i===spans.length-1?'':' hidden'}>${visibleReference?extensions+arrow+target:''}</g>`);
+  const hasVisibleReference=Number.isFinite(visible.target)||hasBusinessBounds(visible);
+  const label=[Number.isFinite(visible.target)?'Target '+dailyValue(visible.target):'',dailySpecification(visible)==='—'?'':'Specification '+dailySpecification(visible)].filter(Boolean).join(' · ');
+  const access=dailyScope&&hasVisibleReference?' tabindex="0" '+readingDetailAttributes(historicalReferenceDetail(visible,dailyScope))
+    :' aria-label="'+esc(label||'Metric scale')+'"';
+  scales.push(`<g class="dt-target-scale" transform="translate(${railX} 0)"${Number.isFinite(ref.target)?` data-target="${ref.target}"`:''} role="img"${access}${i===spans.length-1?'':' hidden'}>${extensions+arrow+target}</g>`);
   washes.push(`<g class="dt-context-wash" aria-hidden="true" hidden><rect x="${left}" y="${top}" width="${Math.max(0,x1-left)}" height="${bottom-top}"/><rect x="${x2}" y="${top}" width="${Math.max(0,right-x2)}" height="${bottom-top}"/></g>`);
   const levels=new Map();
   if(Number.isFinite(visible.lower))levels.set(ref.lower,inside[0]?.color||dailyTargetScaleColor('emerald',60));
@@ -3093,13 +3094,13 @@ var REPORT_CHART_CONTROLS={
       if(hasRecordedEvents(R)&&state.trendView==="table"&&!dailyEventSelection(R,state).displayEvents.length)state.trendView="chart";
       hourlyTrendChanged(R);
     }},
-  box:{id:"g-observed-comparison",title:"Group performance comparison",view:"boxView",render:gBreakdowns,evidence:R=>gReportGroups(R,true),
-    draft:R=>{const {peer,selected,dim}=boxSelection(R,observedState(R));return {boxMeasure:peer?.id||selected,distribution:dim};},
-    fields:boxFilterFields,preview:boxPreview,inputs:{"g-box-measure":"boxMeasure","g-box-dimension":"distribution"},refresh:["boxMeasure"]},
+  box:{id:"g-observed-comparison",title:"Group distributions",view:"boxView",views:()=>GROUP_VIEW_NAMES,
+    render:gBreakdowns,evidence:R=>gReportGroups(R,true),scope:groupScope},
   histogram:{id:"g-observed-histogram",title:"Distribution of agent performance",view:"histogramView",render:gHistogram,evidence:R=>gHistogram(R,true),
-    draft:R=>({histogram:histogramView(R.insights.agent_histogram,observedState(R)).key}),
-    fields:histogramFilterFields,preview:histogramPreview,inputs:{"g-histogram-cohort":"histogram"},refresh:[]},
-  hourly:{id:"g-hourly-heatmap",title:"Calendar heatmap",view:"hourlyView",render:gHourlyHeatmap,
+    draft:R=>{const state=observedState(R);return {histogramType:histogramType(state),histogram:histogramView(R,state).key};},
+    fields:histogramFilterFields,preview:histogramPreview,inputs:{"g-histogram-type":"histogramType","g-histogram-cohort":"histogram"},
+    refresh:["histogramType"],afterApply:(state,R)=>{state.histogram=histogramView(R,state).key;}},
+  hourly:{id:"g-hourly-heatmap",title:"Calendar heatmap",view:"hourlyView",render:gHourlyHeatmap,evidence:R=>gHourlyHeatmap(R,true),
     scope:R=>{var {selection,days}=R.hourly_heatmap;return {start:days[0],end:days.at(-1),
       lines_of_business:selection.line?[selection.line]:R.scope.lines_of_business,
       contact_types:selection.driver?[selection.driver]:R.scope.contact_types,group:selection.lead,shift:selection.shift};},
@@ -3117,26 +3118,30 @@ var REPORT_CHART_CONTROLS={
     filterResult:R=>R.insights.component_movement,
     filterSources:R=>({csat:['D06','D03'],qa_score:['D06','D04']}[R.metric.metric_id]||['D06']),
     commit:(R,result)=>{R.insights.component_movement=result;},evidenceId:"g-component-movement-evidence"},
-  agents:{id:"g-agent-heatmap",title:"Performance by agent and group",view:"agentHeatmapView",render:R=>gAgentHeatmap(R,true),
+  agents:{id:"g-agent-heatmap",title:"Performance by agent and group",view:"agentHeatmapView",render:gAgentHeatmap,evidence:R=>gAgentHeatmap(R,true),
+    views:[["chart","Heatmap"],["table","Table"]],
     draft:R=>{const {group,set}=agentHeatmapSelection(R,observedState(R));return {agentHeatmapGroup:group.id,agentHeatmapMeasures:set};},
     fields:agentHeatmapFilterFields,preview:agentHeatmapPreview,inputs:{"g-agent-heatmap-group":"agentHeatmapGroup","g-agent-heatmap-measures":"agentHeatmapMeasures"},
     refresh:[],afterApply:state=>{state.agentHeatmapPage=1;}},
   gaps:{id:"g-factor-segments",title:"Adjusted group comparisons",view:"factorView",render:insSegments,evidence:R=>insSegments(R,true),
     draft:R=>({factorDimension:factorSelection(R,observedState(R)).dim}),
     fields:factorFilterFields,preview:factorPreview,inputs:{"g-factor-dimension":"factorDimension"},refresh:[]},
+  directGaps:{id:"g-direct-gap-panel",title:"Group-to-group gaps",view:"directGapView",render:directGapPanel},
   relationship:{id:"g-metric-relationships-card",title:"Weekly metric relationships",view:"relationshipView",render:metricRelationships},
   cart:{id:"g-cart-profiles",title:"Historical CART performance profiles",view:"cartView",render:cartProfiles},
   projection:{id:"g-projection-panel",title:"Conditional projection",view:"projectionView",render:projectionPanel,
     views:[["chart","Chart"],["forecast","Projected weeks"],["history","Observed history"]]},
   volume:{id:"g-volume-by-date",title:"Busiest business dates",view:"volumeView",render:gReportVolume},
-  drivers:{id:"g-driver-impact",title:"Contact driver impact",view:"driversView",render:R=>insContactDriverImpact(R.insights.contact_driver_impact,R)},
-  constraints:{id:"g-constraints",title:"Controllable constraints",view:"constraintsView",render:R=>insConstraints(R.insights,R)},
+  external:{id:"g-external-priorities",title:"External priorities",view:"externalView",render:R=>externalPriorityPanel(R.insights,R)},
+  constraints:{id:"g-constraints",title:"Controllable constraints",view:"constraintsView",render:R=>insConstraints(R.insights,R),
+    scope:()=>({lines_of_business:[],contact_types:[],periods:[],note:'Recorded constraint counts cover the account. The source has no date or work-type breakdown.'})},
   shortfalls:{id:"g-shortfalls-panel",title:"Component shortfalls",view:"shortfallsView",render:R=>insComponents(R.insights,R)},
-  mix:{id:"g-work-mix",title:"Work mix",view:"mixView",render:R=>insMix(R.insights,R)},
-  scenario:{id:"g-scenario-panel",title:"Conditional improvement scenario",view:"scenarioView",render:R=>insScenario(R.insights,R)},
+  mix:{id:"g-work-mix",title:"Work mix",view:"mixView",render:R=>insMix(R.insights,R),views:[["chart","Chart"],["waterfall","Waterfall"],["table","Table"]]},
+  scenario:{id:"g-scenario-panel",title:"Conditional improvement scenario",view:"scenarioView",render:R=>insScenario(R.insights,R),
+    views:R=>[["comparison","Comparison"],...(R.insights?.scenario?.glidepath?.weeks?.length?[["glidepath","Glidepath"]]:[]),["table","Table"]]},
   cohorts:{id:"g-cohorts-panel",title:"Ranked agent cohorts",view:"cohortView",render:R=>insCohorts(R.insights,R)},
   components:{id:"g-component-relationships",title:"Weekly component relationships",view:"componentView",render:componentRelationships},
-  contact:{id:"g-contact-performance",title:"Contact type volume versus KPI",view:"contactView",render:gContactPerformance},
+  contact:{id:"g-contact-results",title:"Contact driver performance",view:"contactView",render:gContactSlide,views:contactSlideViews},
   requirements:{id:"g-requirements-panel",title:"Account requirements",view:"requirementsView",render:requirementsPanel,
     scope:R=>R.account_requirements.selection,
     evidence:R=>requirementsPanel(R,true),draft:R=>({...R.account_requirements.selection}),
@@ -3156,6 +3161,10 @@ function chartFilterDefaults(key,R){
 }
 function chartHasFilterOverrides(key,R){
   const chart=REPORT_CHART_CONTROLS[key];
+  if(key==="box"){
+    const G=groupView(R);
+    return ["chart","table"].includes(G.view)&&(G.dim!==G.defaultGroup||G.view==="chart"&&G.availableLetters.includes(G.state.groupLetter));
+  }
   if(!chart.fields)return false;
   const saved=chartFilterDefaults(key,R);
   const applied=chart.filterResult?.(R)?.selection||chart.draft(R);
@@ -3164,8 +3173,8 @@ function chartHasFilterOverrides(key,R){
     return Array.isArray(value)?current.length!==value.length||value.some(item=>!current.includes(item)):current!==value;
   });
 }
-function reportViews(key,state){
-  var chart=REPORT_CHART_CONTROLS[key],views=typeof chart.views==='function'?chart.views(xR()):chart.views||[["chart","Chart"],["table","Table"]];
+function reportViews(key,state,R=xR()){
+  var chart=REPORT_CHART_CONTROLS[key],views=typeof chart.views==='function'?chart.views(R):chart.views||[["chart","Chart"],["table","Table"]];
   var index=Math.max(0,views.findIndex(view=>view[0]===state[chart.view]));
   return {current:views[index],views,index};
 }
@@ -3174,7 +3183,7 @@ function reportViewControl(key,state){
   if(views.length<2)return '';
   const option=([value,label],i)=>'<option value="'+esc(value)+'"'+(i===index?' selected':'')+'>'+esc(label)+'</option>';
   const step=(offset,label,disabled)=>'<button type="button" class="g-compact-chart-control" id="g-'+key+'-view-'+label.toLowerCase()
-    +'" data-chart-view-step="'+offset+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
+    +'" data-chart-view-step="'+offset+'"'+(key==='box'?' aria-label="'+label+' view"':'')+(disabled?' disabled':'')+'>'+label+'</button>';
   return '<div class="g-chart-view-group" data-chart-views="'+key+'" role="group" aria-label="Chart view controls">'
     +'<span class="g-chart-view-choice"><select class="g-compact-chart-control" id="g-'+key+'-view" data-chart-view="'+key+'" aria-label="View">'
     +views.map(option).join('')+'</select><i class="g-chart-view-chevron" aria-hidden="true"></i></span>'
@@ -3187,24 +3196,28 @@ function setReportView(key,value){
   const guide=document.querySelector('.g-guide.is-open');
   if(guide)gSetGuide(guide,false);
   state[chart.view]=value;
+  if(key==="box")closeChartFilter();
   redrawObservedChart(chart.id,chart.render(result));
+  if(key==="box")updateChartEvidence(key,result);
 }
 document.addEventListener('change',event=>{
   const {chartView}=event.target.dataset;
   if(chartView)setReportView(chartView,event.target.value);
+  else if(["g-box-dimension","g-box-letter"].includes(event.target.id))groupChangeChoice(event.target);
 });
-function showSpecifications(state,key){return state.specifications?.[key]!==false;}
+function showSpecifications(state,key){return state.specifications?.[key]===true;}
 function hasBusinessBounds(ref){return Number.isFinite(ref?.lower)||Number.isFinite(ref?.upper);}
 function chartLabelsShown(state,key){return state.labels?.[key]!==false;}
-function reportChartControls(key,state,showView=true,hasLabels=false,hasSpecifications=false){
+function reportChartControls(key,state,showView=true,hasLabels=false,hasSpecifications=false,choices=""){
   var chart=REPORT_CHART_CONTROLS[key],[,active]=reportViews(key,state).current;
   var label='Focus mode: '+reportChartTitle(chart)+', '+active;
   var icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg>';
-  return (showView?reportViewControl(key,state):'')
-    +'<button type="button" class="btn secondary g-compact-chart-control" id="g-'+key+'-explore" data-chart-explore="'+key+'" aria-haspopup="dialog" aria-expanded="false" aria-controls="g-chart-filter">Explore your data</button>'
+  var specificationLabel="Allowed range";
+  return (showView?reportViewControl(key,state):'')+choices
+    +'<button type="button" class="btn secondary g-compact-chart-control" id="g-'+key+'-explore" data-chart-explore="'+key+'"'+(key==='box'?'':' aria-haspopup="dialog"')+' aria-expanded="false" aria-controls="g-chart-filter">Explore your data</button>'
     +(chartHasFilterOverrides(key,xR())?'<button type="button" class="btn secondary g-compact-chart-control g-chart-reset" id="g-'+key+'-reset" data-chart-reset="'+key+'">'+gIcon('M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7',14)+'Reset filters</button>':'')
     +(hasLabels?'<button type="button" class="btn secondary g-compact-chart-control" id="g-'+key+'-labels" data-chart-labels="'+key+'" aria-label="Chart labels" aria-pressed="'+chartLabelsShown(state,key)+'">Chart labels · '+(chartLabelsShown(state,key)?'On':'Off')+'</button>':'')
-    +(hasSpecifications?'<button type="button" class="btn secondary g-compact-chart-control" id="g-'+key+'-specifications" data-chart-specifications="'+key+'" aria-label="Specification limits" aria-pressed="'+showSpecifications(state,key)+'">Specification limits · '+(showSpecifications(state,key)?'On':'Off')+'</button>':'')
+    +(hasSpecifications?'<button type="button" class="btn secondary g-compact-chart-control" id="g-'+key+'-specifications" data-chart-specifications="'+key+'" aria-label="'+specificationLabel+'" aria-pressed="'+showSpecifications(state,key)+'">'+specificationLabel+' · '+(showSpecifications(state,key)?'On':'Off')+'</button>':'')
     +'<button type="button" class="btn secondary g-focus-mode g-compact-chart-control" id="g-'+key+'-expand" data-chart-expand="'+key+'" aria-label="'+esc(label)+'"><span>Focus mode</span>'+icon+'</button>';
 }
 function reportChartTitle(chart){
@@ -3212,9 +3225,11 @@ function reportChartTitle(chart){
 }
 function chartDialogFields(modal){return modal.chart.fields(modal.result,modal.draft).replaceAll(' data-observed-chart','');}
 function chartDialogHtml(modal){
+  var close='<button type="button" id="g-modal-close" class="btn secondary g-compact-chart-control" aria-label="Close Focus mode">Close</button>';
+  if([REPORT_CHART_CONTROLS.baselineDaily,REPORT_CHART_CONTROLS.box].includes(modal.chart))close='<div class="g-historical-focus-actions">'+close+'</div>';
   return {className:'g-settings-modal g-trend-focus',html:
     '<div class="g-modal-body-wrap"><div class="g-modal-header-bar"><h3 id="g-modal-h" tabindex="-1">'+esc(modal.card.querySelector('#g-component-movement-title')?.textContent||reportChartTitle(modal.chart))+'</h3>'
-    +'<button type="button" id="g-modal-close" class="btn secondary g-compact-chart-control" aria-label="Close Focus mode">Close</button></div><div class="g-modal-scroll-pane"></div></div>'};
+    +close+'</div><div class="g-modal-scroll-pane"></div></div>'};
 }
 var chartFilter=null;
 function positionChartPopover(panel,trigger,beside=false){
@@ -3227,7 +3242,7 @@ function positionChartPopover(panel,trigger,beside=false){
   }
   panel.style.maxWidth=(window.innerWidth-2*margin)/zoom+'px';
   var filter=panel.classList.contains('g-filter-popover');
-  if(!filter)panel.style.maxHeight=(window.innerHeight-2*margin)/zoom+'px';
+  if(!filter)panel.style.maxHeight=(window.innerHeight-(panel.id==='guide-g-slide-groups'?24:2*margin))/zoom+'px';
   var bounds=panel.getBoundingClientRect();
   var scrollBody=filter&&(panel.querySelector('.g-filter-scroll')||panel);
   var naturalHeight=bounds.height+(scrollBody?(scrollBody.scrollHeight-scrollBody.clientHeight)*zoom:0);
@@ -3240,11 +3255,11 @@ function positionChartPopover(panel,trigger,beside=false){
       return;
     }
   }
-  var anchorBottom=beside?anchor.bottom:Math.max(anchor.bottom,trigger.closest(".g-slide-heading")?.getBoundingClientRect().bottom||0);
+  var anchorBottom=anchor.bottom;
   var below=window.innerHeight-anchorBottom-margin*2,above=anchor.top-margin*2;
   var flip=naturalHeight>below&&above>below;
   var space=Math.max(0,flip?above:below);
-  if(panel.matches('.g-historical-explore,#guide-g-slide-daily'))space=Math.min(space,innerHeight-24);
+  if(panel.matches('.g-historical-explore,.g-group-popover,#guide-g-slide-daily,#guide-g-slide-groups'))space=Math.min(space,innerHeight-24);
   panel.style.maxHeight=space/zoom+'px';
   panel.style.top=(flip?Math.max(margin,anchor.top-panel.getBoundingClientRect().height-margin):anchorBottom+margin)/zoom+'px';
   panel.style.left=Math.max(margin,Math.min(beside?anchor.right-bounds.width:anchor.left,window.innerWidth-bounds.width-margin))/zoom+'px';
@@ -3259,17 +3274,17 @@ function closeChartFilter(focus=false){
   if(focus&&trigger.isConnected)trigger.focus({preventScroll:true});
 }
 function chartAppliedScope(chart,R){
-  var scope=R.scope,selected=chart.scope?.(R)||scope;
-  var groups=[['Account',[scope.account]],['Lines of Business',selected.lines_of_business??scope.lines_of_business],
-    ['Contact drivers',selected.contact_types??scope.contact_types],['Group',[selected.group]],['Shift',[selected.shift]]];
+  var scope=R.scope,selected=chart.scope?.(R)||scope,group=chart===REPORT_CHART_CONTROLS.box;
+  var groups=[['Account',[scope.account]],[group?'Line of Business':'Lines of Business',selected.lines_of_business??scope.lines_of_business],
+    ['Contact drivers',selected.contact_types??scope.contact_types],[group?'Group by':'Group',[selected.group]],['Shift',[selected.shift]]];
   var pills=groups.map(([name,values])=>[name,(values||[]).filter(Boolean)]).filter(([,values])=>values.length)
     .map(([name,values])=>'<dt>'+esc(name)+'</dt><dd>'+values.map(value=>'<span class="g-chart-scope-pill">'+esc(value)+'</span>').join(' ')+'</dd>').join('');
   var periods=(selected.periods||[['From',selected.start],['Until',selected.end]]).filter(([,value])=>value)
     .map(([name,value])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(value)+'</dd></div>').join('');
   var heading=chart.scope?'Applied analysis scope':'Cockpit scope';
-  return '<section class="g-chart-applied-scope" aria-label="'+heading+'"><h4>'+heading+'</h4>'
+  return '<section class="g-chart-applied-scope" aria-label="'+heading+'">'+(group?'':'<h4>'+heading+'</h4>')
     +(pills?'<dl class="g-chart-scope-groups">'+pills+'</dl>':'')
-    +(periods?'<dl class="g-chart-scope-periods">'+periods+'</dl>':'')+'</section>';
+    +(periods?'<dl class="g-chart-scope-periods">'+periods+'</dl>':'')+(selected.note?'<p>'+esc(selected.note)+'</p>':'')+'</section>';
 }
 function chartPeriodFact({start,end}){
   return '<li class="g-chart-period-fact">'+esc('From '+start+' Until '+end)+'</li>';
@@ -3280,13 +3295,14 @@ function openChartFilter(trigger,key,chart,result){
   var guide=document.querySelector(".g-guide.is-open");
   if(guide)gSetGuide(guide,false);
   var draft=chart.draft?.(result);
-  var historical=key==="baselineDaily",daily=key==="trend"&&hasRecordedEvents(result),scrollFilter=daily||historical;
+  var group=key==='box',historical=key==="baselineDaily",daily=key==="trend"&&hasRecordedEvents(result),scrollFilter=daily||historical;
   var panel=document.createElement("section");
   panel.id="g-chart-filter";
-  panel.className="g-chart-popover g-filter-popover"+(daily?' g-filter-popover--multi':'')+(historical?' g-historical-explore':'');
+  panel.className="g-chart-popover g-filter-popover"+(group?" g-group-popover":"")+(daily?' g-filter-popover--multi':'')+(historical?' g-historical-explore':'');
   panel.setAttribute("popover","manual");
-  panel.setAttribute("role","dialog");
-  panel.setAttribute("aria-label","Explore your data");
+  panel.setAttribute("role",group?"region":"dialog");
+  if(group)panel.setAttribute("aria-labelledby","g-group-explore-title");
+  else panel.setAttribute("aria-label","Explore your data");
   chartFilter={chart,key,result,draft,panel,trigger};
   var scope=chartAppliedScope(chart,result);
   if(chart.fields&&chart.editable?.(result)!==false){
@@ -3302,8 +3318,8 @@ function openChartFilter(trigger,key,chart,result){
     +'<div id="g-trend-preview-detail">'+(preview.html||'')+'</div></aside>'+(scrollFilter?'</div>':'')
     +(daily?'':actions)+'</form>';
   }else panel.innerHTML=(historical?'<div class="g-filter-scroll">'+scope+'</div>':scope)
-    +'<div class="g-chart-filter-actions"><button type="button" class="btn secondary" id="g-trend-cancel">Close</button></div>';
-  if(historical)panel.insertAdjacentHTML('afterbegin','<h4 class="g-historical-explore-heading" tabindex="-1">Explore your data</h4>');
+    +(group?'':'<div class="g-chart-filter-actions"><button type="button" class="btn secondary" id="g-trend-cancel">Close</button></div>');
+  if(historical||group)panel.insertAdjacentHTML('afterbegin','<h4'+(group?' id="g-group-explore-title"':'')+' class="g-historical-explore-heading" tabindex="-1">Explore your data</h4>');
   trigger.after(panel);
   trigger.setAttribute("aria-expanded","true");
   panel.showPopover();
@@ -3340,17 +3356,20 @@ function openChartDialog(trigger){
     }
     if(slide)gMarkInsightsNav(slide.id);
   }
+  if(key==="box")groupScrollPosition(card);
   card.replaceWith(placeholder);
   S.modal={chartMode:"focus",chart,result:R,card,toolbar,toolbarPlaceholder,placeholder,
     guide:focusGuide,guidePlaceholder,slide,from:trigger.id,top:window.scrollY};
   retainFocusedTakeaway(S.modal);
   renderModal();setModalBackground();
   sizeChartTables();
-  document.getElementById('g-modal-h').focus({preventScroll:true});
+  if(key==='box')restoreGroupScroll(card);
+  document.getElementById(key==='baselineDaily'||key==='box'?'g-modal-close':'g-modal-h').focus({preventScroll:true});
 }
 function closeChartDialog(){
   var modal=S.modal;
   if(!modal?.chartMode)return;
+  if(modal.chart===REPORT_CHART_CONTROLS.box)groupScrollPosition(modal.card);
   if(resetPointInspection(modal.card))closeReadingDetail();
   closeChartFilter();
   if(modal.guide){
@@ -3360,14 +3379,15 @@ function closeChartDialog(){
   var slide=modal.placeholder.closest(".g-question-slide");
   var header=slide?.querySelector(".g-slide-heading");
   if(modal.toolbarPlaceholder?.isConnected)modal.toolbarPlaceholder.replaceWith(modal.toolbar);
-  else if(header&&modal.toolbar)header.insertBefore(modal.toolbar,header.querySelector(".g-guide"));
+  else if(header&&modal.toolbar)header.insertBefore(modal.toolbar,modal.chart===REPORT_CHART_CONTROLS.box?null:header.querySelector(".g-guide"));
   if(modal.placeholder.isConnected)modal.placeholder.replaceWith(modal.card);
-  if(slide)syncSlideSubtitle(slide);
+  if(slide)syncSlideTitle(slide);
   S.modal=null;
   renderModal();setModalBackground();
   window.scrollTo({top:modal.top,behavior:"instant"});
   sizeChartTables();
-  document.getElementById(modal.from)?.focus({preventScroll:true});
+  if(modal.chart===REPORT_CHART_CONTROLS.box)restoreGroupScroll(modal.card);
+  (document.getElementById(modal.from)||modal.toolbar?.querySelector('[data-chart-view],[data-observed-chart]'))?.focus({preventScroll:true});
 }
 function refreshChartPreview(modal){
   modal.chart.sync?.(modal);
@@ -3395,6 +3415,7 @@ document.addEventListener("input",function(e){
   var key=modal.chart.inputs[t.id];
   if(!key)return;
   modal.draft[key]=t.type==='checkbox'?t.checked:t.value;
+  if(key==='histogramType')modal.draft.histogram='overall';
   if(modal.chart.refresh.includes(key)){
     t.form.querySelector(".g-trend-fields").innerHTML=chartDialogFields(modal);
     document.getElementById(t.id)?.focus({preventScroll:true});
@@ -3459,8 +3480,15 @@ function refreshChartSelection(key,R){
 function resetChartFilters(trigger){
   const key=trigger.dataset.chartReset,R=xR();
   if(!R||!chartHasFilterOverrides(key,R))return;
-  const chart=REPORT_CHART_CONTROLS[key],state=observedState(R),baseline=chartFilterDefaults(key,R);
+  const chart=REPORT_CHART_CONTROLS[key],state=observedState(R);
   const evidence=trigger.closest('#g-report-evidence');
+  if(key==="box"){
+    closeChartFilter();
+    Object.assign(state,{groupDimension:null,groupLetter:"",groupPin:null,groupScroll:null,resetGroupScroll:true});
+    refreshChartSelection(key,R);
+    focusChartExplore(key,evidence);
+    return;
+  }
   if(chart.filterSources&&state.resultRequest){
     const before=JSON.parse(state.resultRequest).optional_uploads||{},current=optionalUploadIds();
     if(chart.filterSources(R).some(source=>before[source]!==current[source])){
@@ -3476,6 +3504,7 @@ function resetChartFilters(trigger){
     }
   }
   closeChartFilter();
+  const baseline=chartFilterDefaults(key,R);
   if(baseline.result)chart.commit(R,baseline.result);
   else Object.assign(state,baseline.selection);
   chart.afterReset?.(state);
@@ -3487,6 +3516,15 @@ function updateChartEvidence(key,R){
   var chart=REPORT_CHART_CONTROLS[key];
   var id=key==="trend"&&hasRecordedEvents(R)?"g-recorded-events-evidence":chart.evidenceId||"g-"+key+"-evidence";
   var evidence=document.getElementById(id);
+  var section=evidence?.closest('.g-evidence-question');
+  if(section&&chart.evidence&&(key!=='trend'||dailyEventSourceCurrent(R))){
+    var generated=generatedQuestion(R,section.id.slice('evidence-'.length));
+    if(!generated.evidence){
+      const copy=gEvidenceCopy(evidence);
+      copy.querySelectorAll('button').forEach(button=>button.remove());
+      generated.evidence={id,copy,text:evidence.textContent};
+    }
+  }
   var chartCopy=evidence?.querySelector('#'+chart.id);
   if(chartCopy){
     if(chartCopy!==document.getElementById(chart.id))chartCopy.outerHTML=chart.render(R);
@@ -3523,13 +3561,14 @@ function heatmapColors(R,maximum){
     label:(direction==='monitor_only'?'Magnitude in the source dataset. ':'Report color references. ')
       +'Red at '+fcValue(red)+'. Green at '+fcValue(green)+'.'};
 }
-function heatmapTint(colors,value){
-  if(!colors)return '';
-  var amount=Math.round(colors.score(value)*100);
-  return ' style="--heat-color:color-mix(in srgb,color-mix(in srgb,var(--emerald-700) '+amount+'%,var(--coral-700)) 36%,var(--surface))"';
+function hourlyCellColor(colors,value){
+  const amount=Math.round(colors.score(value)*100);
+  if(colors.neutral)return 'color-mix(in srgb,var(--aegean-600) '+Math.round(10+.36*amount)+'%,var(--surface))';
+  return 'color-mix(in srgb,color-mix(in srgb,var(--emerald-700) '+amount+'%,var(--coral-700)) 36%,var(--surface))';
 }
 function hourlyColors(R,map){
-  var configured=heatmapColors(R,map.maximum);
+  var direction=R.analysis_setup?.direction||R.metric.direction;
+  var configured=direction==='monitor_only'?null:heatmapColors(R,map.maximum);
   if(configured)return configured;
   var values=map.cells.map(cell=>cell.value).filter(Number.isFinite);
   if(!values.length)return null;
@@ -3585,26 +3624,26 @@ function hourlyScopeNotice(map,R){
 function gHourlyHeatmap(R,evidence=false){
   var map=R.hourly_heatmap;
   var heading='<h3 id="g-hourly-title">Performance by calendar day and hour</h3>';
-  if(!map)return '<section id="g-hourly-heatmap" aria-labelledby="g-hourly-title">'+heading+'<p>This view needs timestamped primary contact records.</p></section>';
+  if(!map)return gSlideTakeaway('Hourly results require timestamped primary contact records.');
   var s=map.selection,state=observedState(R),colors=hourlyColors(R,map);
   var cells=new Map(map.cells.map(cell=>[cell.date+'-'+cell.hour,cell]));
-  var applied=[s.line||'All lines of business',s.driver||'All contact drivers',s.lead?'Team lead '+s.lead:'All team leads',s.shift?'Shift window '+s.shift:'All hours'];
   var peak=map.cells.reduce((best,cell)=>cell.count>=10&&Number.isFinite(cell.value)&&(!best||cell.value>best.value)?cell:best,null);
   var peaks=peak?map.cells.filter(cell=>cell.count>=10&&cell.value===peak.value):[];
   var takeaway=peaks.length?gSlideTakeaway('The highest observed '+ml()+' among eligible hours was '+fcValue(peak.value)+'.',
-    '<h4>Facts</h4><ul>'+peaks.map(cell=>'<li>'+esc(cell.date+' at '+String(cell.hour).padStart(2,'0')+':00 · '+n0(cell.count)+' eligible contacts')+'</li>').join('')+'</ul>'
+    '<h4>Facts</h4><ul><li>Local time · '+esc(map.zone)+'</li>'+peaks.map(cell=>'<li>'+esc(cell.date+' at '+String(cell.hour).padStart(2,'0')+':00 · '+n0(cell.count)+' eligible contacts')+'</li>').join('')+'</ul>'
     +gTakeawayMeaning('An hour needs at least 10 eligible contacts to count toward this peak.'))
-    :gSlideTakeaway('No hourly result was available with at least 10 eligible contacts.');
+    :gSlideTakeaway('No hourly result was available with at least 10 eligible contacts.','<h4>Facts</h4><p>Local time · '+esc(map.zone)+'</p>');
   var selection={...s,agentGroup:s.lead?'Team lead '+s.lead:null,start:map.days[0],end:map.days.at(-1)};
   var scope=evidence?chartScopeTitle(R,'Calendar heatmap',selection):presentationScopeTitle(R,selection);
-  if(evidence)return '<h3>Calendar heatmap evidence</h3>'+scope+hourlyResultsTable(map)+takeaway;
+  if(evidence)return '<h3>Calendar heatmap evidence</h3>'+scope+'<p>Primary contact occurrence time in '+esc(map.zone)
+    +'. Repeated clock hours share a cell.</p>'+(colors?'<p>'+esc(colors.label)+'</p>':'')+hourlyResultsTable(map)+takeaway;
   var body=Array.from({length:24},(_,hour)=>{
     var time=String(hour).padStart(2,'0')+':00';
     return '<tr><th scope="row">'+time+'</th>'+map.days.map(day=>{
       var cell=cells.get(day+'-'+hour);
       if(!cell)return '<td class="g-hourly-missing"><span aria-label="No eligible observations">—</span></td>';
       if(cell.value===null)return '<td title="Hourly totals exceed the supported numeric range.">Unavailable<small>n = '+n0(cell.count)+'</small></td>';
-      var tone=colors?.neutral?' style="--heat-color:color-mix(in srgb,var(--aegean-600) '+Math.round(10+36*colors.score(cell.value))+'%,var(--surface))"':heatmapTint(colors,cell.value);
+      var tone=colors?' style="--heat-color:'+hourlyCellColor(colors,cell.value)+'"':'';
       var exact=String(cell.value/durationFactor())+' '+durationUnitSymbol()+' · '+n0(cell.count)+' observations';
       return '<td'+tone+' title="'+esc(exact)+'" aria-label="'+esc(exact)+'">'+esc(chartNumber(cell.value))+'<small>n = '+n0(cell.count)+'</small></td>';
     }).join('')+'</tr>';
@@ -3612,12 +3651,25 @@ function gHourlyHeatmap(R,evidence=false){
   var grid='<div class="scroll"><table class="g-hourly-grid"><caption>'+esc(ML()+' and eligible observations by local hour and date')+'</caption>'
     +'<thead><tr><th scope="col">Local hour</th>'+map.days.map(day=>'<th scope="col">'+esc(day)+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
   return '<section id="g-hourly-heatmap" class="g-chart-container-box" aria-labelledby="g-hourly-title">'+heading+scope
-    +'<p>Primary contact occurrence time in '+esc(map.zone)+'. Explore shows up to seven dates. Repeated clock hours share a cell.</p>'
     +'<div class="g-observed-filters">'+reportChartControls("hourly",state)+'</div>'
     +'<p class="muted" id="g-hourly-status" role="status">'+hourlyScopeNotice(map,R)+'</p>'
-    +'<p>'+esc(map.days[0]+' to '+map.days.at(-1)+' · '+applied.join(' · '))+'</p>'
-    +gSlideResult(takeaway,state.hourlyView==="table"?hourlyResultsTable(map):'<p class="g-hourly-legend">'+(colors?'<span class="g-hourly-key'+(colors.neutral?' is-neutral':'')+'" aria-hidden="true"></span>'+esc(colors.label):'Color references are unavailable for this scope.')+' A dash marks no eligible observations.</p>'+grid)
+    +gSlideResult(takeaway,state.hourlyView==="table"?hourlyResultsTable(map):'<figure class="g-insights-plot-frame">'
+      +hourlyScaleLegend(map,colors)+grid+'</figure>')
     +'</section>';
+}
+function hourlyScaleLegend(map,colors){
+  const values=map.cells.map(cell=>cell.value).filter(Number.isFinite);
+  if(!colors||!values.length)return '';
+  const low=Math.min(...values),high=Math.max(...values);
+  const left=38,right=362,center=15,vertices=scaleArrowVertices(left,right,15,15,center,9.5,14.5);
+  const marks=Array.from({length:12},(_,i)=>{
+    const position=index=>left+(right-left)*index/12;
+    const color=hourlyCellColor(colors,low+(high-low)*(i+.5)/12);
+    return '<polygon fill="'+color+'" points="'+scaleBandPolygon(vertices,position(i),position(i+1),1).map(([y,x])=>x+','+y).join(' ')+'"/>';
+  }).join('');
+  return '<svg class="g-hourly-legend" viewBox="0 0 400 47" role="img" aria-label="'+esc(ML()+' color scale')+'">'
+    +marks+'<text x="'+left+'" y="44" text-anchor="start">'+esc(fcValue(low))+'</text>'
+    +'<text x="'+right+'" y="44" text-anchor="end">'+esc(fcValue(high))+'</text></svg>';
 }
 function hourlyTrendChanged(R){
   delete observedState(R).hourlyCockpitScope;
@@ -3626,22 +3678,21 @@ function hourlyTrendChanged(R){
 }
 function gArt(id,num,title,desc,body,src){var at=gVisibleChapters().map(function(c){return c[0];}).indexOf(id);if(at>=0)num=at+1;return '<article class="g-chapter-article" id="'+id+'" aria-labelledby="'+id+'-h"'+src+'><header class="g-chapter-heading"><h2 id="'+id+'-h" tabindex="-1">Chapter '+num+': '+esc(title)+'</h2>'+(desc?'<p class="g-ch-desc">'+esc(desc)+'</p>':'')+'</header>'+body+'</article>';}
 function gQuestionSlide(id,question,body){
+  if(!body)return '';
   var daily=id==="g-slide-recorded-events";
-  return body?'<section class="g-question-slide g-slide-frame'+(daily?' g-daily-aht-slide':'')+'" id="'+id+'" aria-labelledby="'+id+'-question">'
+  var guide=gGuideControl(id,question),toolbar='<div class="g-slide-toolbar" role="group" aria-label="Slide controls"></div>';
+  return '<section class="g-question-slide g-slide-frame'+(daily?' g-daily-aht-slide':'')+'" id="'+id+'" aria-labelledby="'+id+'-question">'
     +'<header class="g-slide-heading"><h3 class="g-slide-question" id="'+id+'-question">'+esc(question)+'</h3>'
-    +'<p class="g-slide-subtitle" hidden></p><div class="g-slide-toolbar" role="group" aria-label="Slide controls"></div>'+gGuideControl(id,question)+'</header>'
-    +'<div class="g-slide-content">'+body+'</div></section>':'';
+    +(id==='g-slide-groups'?guide+toolbar:toolbar+guide)+'</header>'
+    +'<div class="g-slide-content">'+body+'</div></section>';
 }
-function syncSlideSubtitle(slide){
+function syncSlideTitle(slide){
   var content=slide.querySelector('.g-slide-content');
   var source=content.querySelector('[data-slide-content-title]')||
     content.querySelector(':scope > .g-chart-container-box > h3:first-child, .g-slide-visual > :is(h3,h4):not(.g-insights-chart-title):first-child');
-  var subtitle=slide.querySelector('.g-slide-subtitle');
   var title=source?.textContent.trim()||'';
   var question=slide.querySelector('.g-slide-question').textContent.trim();
-  subtitle.textContent=title.toLowerCase()===question.toLowerCase()?'':title;
-  subtitle.hidden=!subtitle.textContent;
-  source?.classList.add('g-slide-heading-source');
+  source?.classList.toggle('g-slide-heading-source',title.toLowerCase()===question.toLowerCase());
 }
 function collectSlideControls(source,toolbar){
   var selectors=[...source.querySelectorAll('select[data-observed-chart]')].map(select=>select.closest('[data-chart-selection]')||select.closest('label')||select);
@@ -3752,9 +3803,9 @@ var INSIGHT_GUIDES={
   "g-slide-score-cutoff":["Observation score cutoff"],
   "g-slide-recorded-events":["Event comparison"],
   "g-slide-daily":["Historical daily trend"],
+  "g-slide-groups":["Group comparisons"],
   "g-slide-hourly":["Highest eligible hour",[["Below 10","Below takeaway minimum"],["10 or more","Eligible for the takeaway"]],"The highest finite KPI and exact ties are highlighted among qualifying hours. Lower-count cells remain visible."],
   "g-slide-volume":["Busiest dates",[["Ranks 1–5","Most handled contacts"]],"Count ranks describe workload in the selected scope. Equal counts are ordered by date."],
-  "g-slide-groups":["Group medians and spread",[["4 or more agents","Box plot available"],["Outside 1.5 × IQR fences","Outside the ordinary fence"]],"Where the direction or applicable interval supports ranking, the most and least favorable observed medians are highlighted. Tied ranks are shared."],
   "g-slide-distribution":["Agent distribution and cohorts",[["30 or more observations","Agent eligible to rank"],["4 or more ranked agents","Quartile cuts"],["20 or more ranked agents","Decile cuts"]],"Exact ties stay together. The histogram offers cohorts with at least two agents."],
   "g-slide-agents":["Heatmap shading",[["Column minimum","Low in this column"],["Column maximum","High in this column"]],"Each column uses its own observed range across all pages. Equal or missing values use neutral shading."],
   "g-slide-relationships":["Weekly relationship strength"],
@@ -3766,7 +3817,7 @@ var INSIGHT_GUIDES={
   "g-factor-constraints":["Recorded controllable constraints",[["At least half at or below 80%","Within the priority set"],["Less than half at or below 80%","Outside the priority set"]],"Include a positive row when at least half of its share is at or below the 80% cutoff. Shares use recorded controllable counts."],
   "g-factor-shortfalls":["Component shortfall shares",[["Total shortfall above 0","Shares can be ranked"],["Total shortfall equals 0","No share to rank"]],"A higher share contributes more to the measured shortfall. Each component uses its highest observed source-file value as its reference."],
   "g-slide-component-movement":["Before and after movement",[["Below 0","Fell"],["0","Unchanged"],["Above 0","Rose"]],"Change compares the two pooled component averages in the applied date and group selection."],
-  "g-slide-component-relationships":["Component straight-line fit",[["R² below 0.20","Weak fit"],["0.20 to 0.50 inclusive","Intermediate fit"],["R² above 0.50","More pronounced fit"]],"A fit needs eight or more complete paired weeks with variation. A coefficient below 10⁻¹² in magnitude gives no directional takeaway."],
+  "g-slide-component-relationships":["Component relationship strength"],
   "g-slide-cart":["Historical CART coverage"],
   "g-slide-projection":["Forecast validation and target margin"],
   "g-slide-scenario":["Scenario adoption and lift",[["50%, 70%, or 80%","Available adoption assumptions"],["Lift above 0","Modeled movement"],["Lift equals 0","No modeled movement"]],"Adoption is the share of the linked modeled opportunity. The endpoint is conditional."],
@@ -3778,11 +3829,13 @@ function gGuideControl(id,question){
   var R=xR();
   if(id==="g-slide-requirements"&&!R?.account_requirements&&!R?.target_assessment?.periods?.some(p=>typeof p.target_met==="boolean"))return '';
   if(id==="g-slide-hourly"&&!R?.hourly_heatmap)return '';
+  if(id==="g-factor-driver-impact"&&(!R?.insights?.contact_driver_impact||!contactSlideViews(R).some(([view])=>view==='impact')))return '';
   if(id==="g-slide-scenario"&&(!R?.insights?.scenario||R.insights.scenario.blocked||!R.insights.constraints))return '';
   if(id==="g-slide-actions"&&!R?.insights?.cards?.length)return '';
   var guide="guide-"+id;
+  var name=id==='g-slide-groups'?'role="region" aria-labelledby="'+guide+'-title"':'aria-label="Threshold guide"';
   return '<div class="g-guide"><button type="button" class="g-guide-toggle" data-guide-toggle aria-label="'+esc('Open threshold guide for '+question)+'" aria-expanded="false" aria-controls="'+guide+'">'+GUIDE_BOOK+'</button>'
-    +'<aside class="g-chart-popover g-guide-panel" id="'+guide+'" aria-label="Threshold guide" popover="manual"></aside></div>';
+    +'<aside class="g-chart-popover g-guide-panel" id="'+guide+'" '+name+' popover="manual"></aside></div>';
 }
 function gGuideContent(slide,R){
   var id=slide.id,[title,ranges,note]=INSIGHT_GUIDES[id],state=observedState(R),result='',active=-1;
@@ -3808,31 +3861,38 @@ function gGuideContent(slide,R){
     note+=' '+(colors?colors.label:'Color references are unavailable for this scope.');
     result='Applied dates '+map.days[0]+' to '+map.days.at(-1)+'. '+n0(map.cells.filter(cell=>cell.count>=10&&Number.isFinite(cell.value)).length)+' hours qualify for the takeaway.';
   }else if(id==="g-slide-groups"){
-    var box=boxSelection(R,state);
-    if(box){
-      result=box.label+' by '+box.labels[box.dim]+'. '+n0(box.groups.filter(group=>group.box).length)+' groups have a plottable box.';
-    }
+    return groupGuide(R);
   }else if(id==="g-slide-agents"){
     var agent=agentHeatmapSelection(R,state);
     if(agent)result='Grouped by '+agent.group.label+' · '+n0(agent.columns.length)+' measures.';
   }else if(id==="g-factor-comparisons"){
     var factor=factorSelection(R,state);
     if(factor)result=factorPreview(R,state).text+'.';
-  }else if(id==="g-slide-relationships"){
-    ranges=[["|r| < 0.10","Very small"],["0.10 ≤ |r| < 0.30","Small"],["0.30 ≤ |r| < 0.50","Moderate"],["|r| ≥ 0.50","Strong"]];
-    note='Use eight or more complete paired weeks with variation. Below 10⁻¹² in magnitude, ignore the sign. A positive row enters the descriptive priority set when at least half of its share is at or below 80%. A priority highlight also needs qualified significance.';
-    var pairs=R.insights?.metric_relationships||[],pair=pairs.find(p=>p.id===state.relationship)||pairs[0];
-    if(pair){
-      var test=qualifiedLevelTest(pair);
-      var magnitude=Math.abs(test?.coefficient??pair.r);
-      if(pair.status==="descriptive"&&Number.isFinite(magnitude))active=magnitude<.10?0:magnitude<.30?1:magnitude<.50?2:3;
-      result=pair.label+' · '+n0(pair.weeks.length)+' paired weeks. '+metricPairStatus(pair)+' '+(test
-        ?'Adjusted p ≤ 0.05 is significant. Above 0.05 is inconclusive. This comparison’s adjusted p is '+test.adjusted_p+'.'
-        :metricQualificationText(pair));
+  }else if(id==="g-slide-relationships"||id==="g-slide-component-relationships"){
+    const descriptions=['Almost no movement together','Very little movement together','Limited movement together',
+      'A noticeable pattern','A clear pattern','A very clear pattern'];
+    ranges=(R.insights?.correlation_strength_bands||[]).map(([,label],index)=>[label,descriptions[index]]);
+    note='The comparison uses complete weeks with eligible values for both measures. Evidence explains which comparisons can support a finding and why.';
+    let strength;
+    if(id==="g-slide-relationships"){
+      const pairs=R.insights?.metric_relationships||[],pair=pairs.find(p=>p.id===state.relationship)||pairs[0];
+      if(pair){
+        strength=relationshipStrength(pair,R);
+        result=relationshipMeasureLabel(pair)+' · '+n0(pair.weeks.length)+' paired weeks. '+metricPairStatus(pair);
+      }
+    }else{
+      const links=R.insights?.component_links;
+      const row=links?.rows.find(row=>row.column===state.component)||links?.rows[0];
+      if(row){
+        strength=row.strength;
+        result=row.label+' · '+n0(links.weeks.length)+' paired weeks.'
+          +(links.source==='D01'?' Descriptive. This component contributes to AHT.':' Descriptive. A qualified significance result is unavailable.');
+      }
     }
+    active=ranges.findIndex(([label])=>label===strength);
   }else if(id==="g-slide-cart"){
-    ranges=[["Fit ≥20 cells","Fit coverage floor"],["Later ≥10 cells","Historical check coverage floor"],["≥4 agents and ≥3 dates","Required in each period"]];
-    note='The overall history needs at least 40 business dates. The latest quarter of dates supplies the historical check.';
+    ranges=[["Earlier period","Shows how the profile was identified"],["Later period","Shows how the same profile performed on later dates"]];
+    note='A profile needs enough eligible work, agents and dates in both periods. The coverage checks are in Evidence.';
     var cart=R.insights?.cart_profiles,path=cart?.paths.find(p=>String(p.id)===state.cartPath)||cart?.paths[0];
     if(path){
       ranges=ranges.concat([["Fit",fcValue(path.fitted)],["Historical check",fcValue(path.later.observed)]]);
@@ -3843,20 +3903,30 @@ function gGuideContent(slide,R){
     }else result=cart?.reason||'No eligible historical profile is available.';
   }else if(id==="g-slide-projection"){
     var F=R.forecast;
-    var improvement=Math.round((F?.improvement_required??.05)*100);
-    ranges=[["12 or more consecutive weeks","Projection coverage"],["8 or more scored origins","One-step validation"],["More than "+improvement+"% lower MAD","Candidate clears benchmark screen"]];
-    note='Historical one-week error describes the one-step tests. The projection gives one estimate per week.';
-    if(F?.status==="published"&&fcHasTarget(F))ranges=ranges.concat([["Margin below 0","Misses target","adverse"],["0 to below MAD","Reaches within typical error"],["At least MAD","Reaches by typical error or more","favorable"]]);
+    ranges=[["Observed weeks","Eligible weekly readings"],["Projected weeks","Estimates if the recent pattern continues"]];
+    note='Typical error comes from predicting one week at a time in the observed history. Evidence explains the exact validation checks.';
+    if(F?.status==="published"&&fcHasTarget(F))ranges=ranges.concat([["Misses target","Projected result falls short","adverse"],["Reaches within typical error","Projected margin is smaller than the usual one-week error"],["Reaches by typical error or more","Projected margin is at least the usual one-week error","favorable"]]);
     result=F?.status==="published"?fcCallout(F):F?.reason||'Projection unavailable for this selection.';
+  }else if(id==="g-slide-component-movement"){
+    result=componentMovementTakeaway(R.insights?.component_movement);
   }else if(id==="g-slide-distribution"||id==="g-factor-agent-groups"){
-    if(id==="g-factor-agent-groups")note='Athena ranks by performance, with Q1 best and Q4 worst. Cutoff ties stay in the better cohort.';
-    if(direction==="lower_is_better"||direction==="higher_is_better"||direction==="within_bounds"){
+    if(id==="g-factor-agent-groups"){
+      var {deciles,chosen}=cohortSelection(R.insights,state);
+      ranges=deciles?[["Decile 1","Best-ranked agents"],["Decile 10","Lowest-ranked agents"]]
+        :[["Quartile 1","Best-ranked agents"],["Quartile 4","Lowest-ranked agents"]];
+      note='Athena ranks eligible agents by the direction of better performance. Ties at a cutoff stay in the better cohort.';
+      result=(deciles?'Deciles. ':'Quartiles. ')+cohortTakeaway(chosen);
+    }else if(!R.insights?.agent_histogram){
+      ranges=[];
+      note='';
+      result=AGENT_DISTRIBUTION_UNAVAILABLE;
+    }else if(direction==="lower_is_better"||direction==="higher_is_better"||direction==="within_bounds"){
       var cuts=direction==="higher_is_better"?["x ≥ P75","P50 ≤ x < P75","P25 ≤ x < P50","x < P25"]
         :["x ≤ P25","P25 < x ≤ P50","P50 < x ≤ P75","x > P75"];
       ranges=(ranges||[]).concat(cuts.map((cut,i)=>[cut,["Q1 · Best","Q2","Q3","Q4 · Worst"][i]]));
       if(direction==="within_bounds")note+=' Here x is distance from the applicable interval, with zero inside.';
     }
-    if(id==="g-slide-distribution"&&R.insights?.agent_histogram)result=histogramView(R.insights.agent_histogram,state).label+'.';
+    if(id==="g-slide-distribution"&&R.insights?.agent_histogram)result=histogramView(R,state).label+'.';
   }else if(id==="g-slide-scenario"){
     var scenario=R.insights?.scenario;
     if(scenario&&!scenario.blocked){
@@ -3865,11 +3935,6 @@ function gGuideContent(slide,R){
         ?'The endpoint '+(scenario.target_met?'meets':'misses')+' the '+fcValue(scenario.target)+' target.':'No target verdict applies.');
       if(Number.isFinite(scenario.adoption_to_meet_target))result+=' The model reaches the target at about '+Math.round(scenario.adoption_to_meet_target*100)+'% adoption.';
     }
-  }else if(id==="g-slide-component-relationships"){
-    var links=R.insights?.component_links;
-    var row=links?.rows.find(row=>row.column===state.component)||links?.rows[0];
-    if(row)result=row.label+' · '+n0(links.weeks.length)+' paired weeks.'+(Number.isFinite(row.r_squared)?' R² '+componentStat(row.r_squared)+'.':'')
-      +(links.source==='D01'?' Descriptive. This component contributes to AHT.':' Descriptive. A qualified significance result is unavailable.');
   }
   var scope=slide.querySelector("[data-takeaway-answer]")?.textContent.trim();
   return '<h4 id="guide-'+id+'-title">'+esc(title)+'</h4>'
@@ -3906,7 +3971,8 @@ function gRenderGuide(guide,slide){
   index=Math.min(index,pages.length-1);
   guide.dataset.page=String(index);
   var content=historical?pages.map((page,i)=>'<div'+(i===index?'':' inert aria-hidden="true"')+'>'+page+'</div>').join(''):pages[index];
-  panel.innerHTML='<div class="g-guide-heading"><h4 tabindex="-1">Threshold Guide</h4></div>'
+  var groupTitle=slide.id==='g-slide-groups'?' id="'+panel.id+'-title"':'';
+  panel.innerHTML='<div class="g-guide-heading"><h4'+groupTitle+' tabindex="-1">Threshold Guide</h4></div>'
     +(body?'<div class="dt-guide-body">'+content+'</div>':content)+(pages.length>1?'<div class="g-guide-pages"><button type="button" class="btn secondary" data-guide-page="'+((index+pages.length-1)%pages.length)+'" aria-label="Previous guide">'+gChevron(-1,16)+'</button><span aria-live="polite">'+(index+1)+' of '+pages.length+'</span><button type="button" class="btn secondary" data-guide-page="'+((index+1)%pages.length)+'" aria-label="Next guide">'+gChevron(1,16)+'</button></div>':'');
 }
 function gRefreshGuide(){
@@ -3926,17 +3992,33 @@ function gShowsPanel(R,key){
 function gReportVolume(R){
   var days=(R.handled_contacts_by_day||[]).filter(day=>Number.isFinite(day.count)).slice()
     .sort((a,b)=>b.count-a.count||String(a.key).localeCompare(String(b.key))).slice(0,5);
-  if(!days.length)return '<p>Handled contact volume by date is unavailable for this selection.</p>';
+  if(!days.length)return gSlideTakeaway('Handled contact volume by date is unavailable for this selection.');
   var peak=days[0];
   var tied=R.handled_contacts_by_day.filter(day=>day.count===peak.count).length;
   var takeaway=tied===1?peak.key+' was the busiest date in this scope, with '+n0(peak.count)+' handled contacts.'
     :n0(tied)+' dates tied for the highest volume, with '+n0(peak.count)+' handled contacts each.';
-  var state=observedState(R),graphic='<p class="muted">Bars start at zero handled contacts.</p>'
-    +'<ol class="bars" aria-label="Busiest business dates">'+days.map(day=>'<li class="barrow"><span>'+esc(day.key)
-      +'</span><i aria-hidden="true" style="width:'+(peak.count>0?day.count/peak.count*100:0)+'%"></i><span>'
-      +n0(day.count)+' contacts</span></li>').join('')+'</ol>';
+  var state=observedState(R),graphic=volumeChart(days,peak.count);
   return reportCard("g-volume-by-date",gSlideResult(gSlideTakeaway(takeaway),'<div class="g-observed-filters">'+reportChartControls("volume",state)+'</div><h4 data-slide-content-title>Handled contacts by business date</h4>'
     +(state.volumeView==="table"?volumeTable(days):graphic)));
+}
+function volumeChart(days,peak){
+  const left=116,right=524,step=Math.max(1,Math.ceil(peak/6)),count=Math.max(1,Math.ceil(peak/step));
+  const bottom=10+days.length*33,toX=value=>left+(right-left)*value/(count*step);
+  const ticks=Array.from({length:count+1},(_,i)=>{
+    const x=toX(i*step);
+    return '<path d="M'+x+' 0 V'+bottom+'" stroke="var(--line)"/><path d="M'+x+' '+bottom+' v4" stroke="var(--slate-400)"/>'
+      +'<text x="'+x+'" y="'+(bottom+21)+'" text-anchor="middle">'+n0(i*step)+'</text>';
+  }).join('');
+  const rows=days.map((day,i)=>{
+    const y=10+i*33,x=toX(day.count),label=esc(day.key+' · '+n0(day.count)+' handled contacts');
+    return '<text x="'+(left-10)+'" y="'+(y+16)+'" text-anchor="end">'+esc(day.key)+'</text>'
+      +'<rect x="'+left+'" y="'+y+'" width="'+(x-left)+'" height="20" rx="4" fill="var(--aegean-500)" aria-label="'+label+'"><title>'+label+'</title></rect>'
+      +'<text x="'+(x+8)+'" y="'+(y+16)+'">'+n0(day.count)+'</text>';
+  }).join('');
+  const rail=scaleArrowVertices(left,right,15,15,bottom+62,9.5,14.5).map(([y,x])=>x+','+y).join(' ');
+  return '<figure class="g-insights-plot-frame"><svg viewBox="0 0 600 '+(bottom+78)+'" role="img" aria-label="Handled contact counts by business date">'
+    +ticks+rows+'<path d="M'+left+' '+bottom+' H'+right+'" stroke="var(--slate-400)"/>'
+    +'<text x="'+(left+right)/2+'" y="'+(bottom+38)+'" text-anchor="middle">Handled contacts</text><polygon fill="var(--slate-400)" points="'+rail+'"/></svg></figure>';
 }
 function volumeTable(days){
   return '<div class="scroll" tabindex="0" aria-label="Daily handled contact counts"><table><thead><tr><th scope="col">Business date</th><th scope="col">Handled contacts</th></tr></thead><tbody>'
@@ -3949,17 +4031,51 @@ function reportVolumeEvidence(R){
   return days.length?'<h4>Highest-volume business dates</h4>'+volumeTable(ranked)
     +'<h4>All business dates in chronological order</h4>'+chartScopeTitle(R,'Daily handled volume')+volumeTable(days):'';
 }
-function gReportGroups(R,evidence=false){
+function reportGroupScope(R){
   var ids=R.report_questions||[],people=R.group_comparison?.find(item=>item.id===R.metric?.metric_id)?.groups;
   var missingTeams=S.page!=="full-insights"&&ids.some(id=>id==="team-results"||id==="team-spread")&&!people?.team_lead?.length;
-  if(!missingTeams)return gBreakdowns(R,evidence);
-  var reason='Team comparisons need eligible results linked to a team lead.';
-  if(ids.includes("contact-results"))return '<p>'+esc(reason)+'</p>'+gBreakdowns(R,evidence);
-  return evidence?chartScopeTitle(R,'Applied team comparison scope'):gSlideTakeaway(reason);
+  return {reason:missingTeams?'Team comparisons need eligible results linked to a team lead.':'',
+    showGroups:!missingTeams||ids.includes('contact-results')};
+}
+function gReportGroups(R,evidence=false){
+  return gBreakdowns(R,evidence);
+}
+function contactPerformanceRows(R){
+  const volume=new Map((R.handled_contacts_by_type||[]).map(row=>[row.key,row.count]));
+  return (R.by_groups?.contact_type||[])
+    .map(row=>({...row,eligible:row.count,count:volume.get(row.key)??(R.metric?.metric_id==="aht"?row.count:null)}))
+    .filter(row=>Number.isFinite(row.count)&&row.count>0&&Number.isFinite(row.value));
+}
+function contactSlideViews(R){
+  const panels=R.report_panels||[];
+  const showAvailable=S.page==="full-insights"||!Array.isArray(R.report_panels);
+  const requestedPerformance=panels.includes('contact-performance'),requestedImpact=panels.includes('driver-impact');
+  const canShowPerformance=contactPerformanceRows(R).length>0,canShowImpact=!!R.insights?.contact_driver_impact;
+  const performance=requestedPerformance||(showAvailable&&canShowPerformance)
+    ?[['chart','Performance by contact type'],...(canShowPerformance?[['table','Performance table']]:[])]:[];
+  const impact=requestedImpact||(showAvailable&&canShowImpact)
+    ?[['impact','Signed impact'],...(canShowImpact?[['pareto','Pareto'],['impact-table','Impact table']]:[])]:[];
+  return requestedPerformance&&!requestedImpact?[...performance,...impact]:[...impact,...performance];
+}
+function gContactSlide(R){
+  const views=contactSlideViews(R);
+  if(!views.length)return '';
+  const state=observedState(R),[view]=reportViews('contact',state,R).current;
+  const performanceView=view==='chart'||view==='table';
+  const performance=views.some(([key])=>key==='chart')?gContactPerformance(R):null;
+  const impact=views.some(([key])=>key==='impact')?insContactDriverImpact(R.insights?.contact_driver_impact,R):null;
+  const selected=performanceView?performance:impact;
+  const generated=views[0][0]==='chart'?performance:impact;
+  const narrative=generated.takeaway||gSlideTakeaway(generated.reason);
+  const availability=!selected.visual&&views.length>1
+    ?'<p class="g-contact-availability'+(generated===selected?' is-focus-only':'')+'" role="status">'+esc(selected.reason)+'</p>':'';
+  const controls=selected.visual?reportChartControls('contact',state,true,view==='chart'&&selected.labels,view==='chart'&&selected.range)
+    :reportViewControl('contact',state);
+  return '<section id="g-contact-results" class="g-chart-container-box"><div class="g-observed-filters">'+controls+'</div>'
+    +availability+(selected.visual?gSlideResult(narrative,selected.visual):narrative)+'</section>';
 }
 function gContactPerformance(R,evidence=false){
-  var groups=R.by_groups?.contact_type||[];
-  var volume=new Map((R.handled_contacts_by_type||[]).map(row=>[row.key,row.count]));
+  var rows=contactPerformanceRows(R);
   var impact=R.insights?.contact_driver_impact;
   var impactByType=new Map((impact?.rows||[]).filter(row=>Number.isFinite(row.impact)).map(row=>[row.key,row]));
   var pooled=impact?.baseline??R.value;
@@ -3968,9 +4084,10 @@ function gContactPerformance(R,evidence=false){
     if(!Number.isFinite(value))return '—';
     return insSignedGap(value);
   }
-  var rows=groups.map(row=>({...row,eligible:row.count,count:volume.get(row.key)??(metricId()==="aht"?row.count:null)}))
-    .filter(row=>Number.isFinite(row.count)&&row.count>0&&Number.isFinite(row.value));
-  if(!rows.length)return evidence?'':gSlideTakeaway('A contact-volume comparison needs eligible handled counts and KPI values by contact type.');
+  if(!rows.length){
+    const reason='A contact-volume comparison needs eligible handled counts and KPI values by contact type.';
+    return evidence?'<h3>Performance by contact type</h3><p>'+reason+'</p>':{reason};
+  }
   var requirements=new Map((R.group_assessments_by_dimension?.contact_type||[]).map(row=>[row.key,row]));
   var target=xHasTarget(R),bounds=R.target_assessment?.overall?.classified?R.target_assessment.overall.specification:null;
   var hasScopedReferences=rows.some(row=>requirements.has(row.key));
@@ -3978,7 +4095,6 @@ function gContactPerformance(R,evidence=false){
   var references=[[pooled,'impact-pooled','Scoped pooled '+ml(),'g-contact-pooled'],[target,'target','Target','gc-target'],
     [bounds?.lower,'impact-limit','Lower limit','g-contact-limit'],[bounds?.upper,'impact-limit','Upper limit','g-contact-limit']]
     .filter(([value])=>Number.isFinite(value));
-  var requirementsShown=references.some(([,style])=>style!=='impact-pooled');
   var impactsShown=rows.some(row=>impactByType.has(row.key));
   var impactNote=impactsShown?'<p class="muted">Weighted impact compares each contact type with scoped pooled '+ml()+' and weights the gap by its share of eligible observations. Positive values are favorable.</p>':'';
   var countBasis=R.metric?.unit!=="seconds"?'<th>'+esc(gCountLabel(R))+'</th>':'';
@@ -3987,14 +4103,15 @@ function gContactPerformance(R,evidence=false){
     +esc(requirements.has(row.key)?scopedAssessmentText(requirements.get(row.key)):
       [[target,'Target'],[bounds?.lower,'Lower limit'],[bounds?.upper,'Upper limit']].filter(([v])=>Number.isFinite(v)).map(([v,label])=>label+' '+fcValue(v)).join(' · ')||'—')+'</td>'
       +(impactsShown?'<td class="n">'+esc(impactText(impactByType.get(row.key)))+'</td>':'')+'</tr>').join('')+'</tbody></table></div>';
-  if(evidence)return '<h3>Contact type volumes and KPI</h3>'+chartScopeTitle(R,'Contact type comparison')+table+impactNote;
+  if(evidence)return '<h3>Contact type volumes and KPI</h3>'+chartAppliedScope({},R)+table+impactNote;
   var max=Math.max(...rows.map(row=>row.count)),values=rows.map(row=>row.value).concat(references.map(([value])=>value));
   var low=Math.min(...rows.map(row=>row.value)),maxValue=Math.max(...rows.map(row=>row.value));
   var min=Math.min(...values),high=Math.max(...values),pad=Math.max((high-min)*0.08,metricKind()==="points"?.05:1);
   var lo=min-pad,hi=high+pad;
-  var right=720-Math.max(44,horizontalTargetGutter(target));
+  var state=observedState(R),showLabels=chartLabelsShown(state,'contact');
+  var right=720-Math.max(44,showLabels?horizontalTargetGutter(target):0);
   var x=n=>72+(right-72)*n/max,y=v=>214-194*(v-lo)/(hi-lo);
-  var state=observedState(R),showBounds=showSpecifications(state,'contact');
+  var showBounds=showSpecifications(state,'contact');
   var visibleReferences=showBounds?references:references.filter(([,style])=>style!=='impact-limit');
   var plotLegend=visibleReferences.map(([value,style,label])=>[style,label==='Target'?label:label+' '+chartNumber(value)]);
   var points=[[],[]],highlights=new Set();
@@ -4002,7 +4119,9 @@ function gContactPerformance(R,evidence=false){
     var result=impactByType.get(row.key),value=result?.impact;
     var highlight=result?.vital_few&&value!==0?(value<0?'adverse':'favorable'):null;
     var px=x(row.count),py=y(row.value);
-    var description=row.key+' · '+n0(row.count)+' handled contacts · '+fcValue(row.value)
+    var description=row.key+' · '+n0(row.count)+' handled contacts'
+      +(R.metric?.unit!=='seconds'?' · '+n0(row.eligible)+' '+gCountLabel(R).toLowerCase():'')+' · '+fcValue(row.value)
+      +(Number.isFinite(target)?' · Target '+fcValue(target)+' · Gap '+insSignedGap(row.value-target):'')
       +(result?' · Signed weighted impact '+impactText(result):'');
     var title='<title>'+esc(description)+'</title>';
     if(highlight){
@@ -4015,32 +4134,34 @@ function gContactPerformance(R,evidence=false){
   }
   if(highlights.has('adverse'))plotLegend.push(['impact-adverse','Unfavorable weighted gaps']);
   if(highlights.has('favorable'))plotLegend.push(['impact-favorable','Favorable weighted offsets']);
+  const rail=(vertices,vertical=false)=>'<polygon class="g-contact-scale" fill="var(--slate-400)" points="'
+    +vertices.map(([a,b])=>vertical?a+','+b:b+','+a).join(' ')+'"/>';
   var graph=(plotLegend.length?chartLegend(plotLegend):'')
-    +'<svg class="g-chart" viewBox="0 0 720 260" role="group" aria-label="Handled contacts versus '+esc(ml())+' by contact type">'
+    +'<svg class="g-chart" viewBox="0 0 750 296" role="group" aria-label="Handled contacts versus '+esc(ml())+' by contact type">'
     +[0,.25,.5,.75,1].map(f=>{var v=lo+(hi-lo)*f;return '<line class="gc-grid" x1="72" x2="'+right+'" y1="'+y(v)+'" y2="'+y(v)+'"/><text class="g-point-axis-tick" x="64" y="'+(y(v)+4)+'" text-anchor="end">'+esc(chartNumber(v))+'</text><text x="'+x(max*f)+'" y="234" text-anchor="middle">'+n0(max*f)+'</text>';}).join('')
     +'<path class="dt-axis" fill="none" d="M72 20V214H'+right+'"/>'
     +visibleReferences.map(([value,,,className])=>'<line class="'+className+'" x1="72" x2="'+right+'" y1="'+y(value)+'" y2="'+y(value)+'"/>').join('')
-    +(Number.isFinite(target)?horizontalTargetTag(target,right,y(target),right):'')
+    +(showLabels&&Number.isFinite(target)?horizontalTargetTag(target,right,y(target),right):'')
     +points.flat().join('')
-    +(low===maxValue?'':rows.filter(row=>row.value===low||row.value===maxValue).map(row=>{
+    +(!showLabels||low===maxValue?'':rows.filter(row=>row.value===low||row.value===maxValue).map(row=>{
       var at=x(row.count),end=at>510;
       return '<text x="'+(at+(end?-8:8))+'" y="'+Math.max(13,y(row.value)-7)+'" text-anchor="'+(end?'end':'start')+'">'+esc(row.key)+'</text>';
     }).join(''))
-    +'<text x="374" y="252" text-anchor="middle">Handled contacts</text><text transform="translate(15 117) rotate(-90)" text-anchor="middle">'+esc(chartMetricAxis())+'</text></svg>';
+    +rail(scaleArrowVertices(72,right,15,15,258,9.5,14.5))+rail(scaleArrowVertices(20,214,15,15,730,9.5,14.5),true)
+    +'<text x="374" y="290" text-anchor="middle">Handled contacts</text><text transform="translate(15 117) rotate(-90)" text-anchor="middle">'+esc(chartMetricAxis())+'</text></svg>';
   var names=value=>rows.filter(row=>row.value===value).map(row=>row.key).join(', ');
   var top=rows.reduce((a,b)=>b.count>a.count?b:a),tied=rows.filter(row=>row.count===top.count);
   var takeaway=low===maxValue?'All displayed contact types recorded '+fcValue(low)+'.':
     names(low)+' recorded the lowest result at '+fcValue(low)+', and '+names(maxValue)+' recorded the highest at '+fcValue(maxValue)+'.';
   var priority=rows.filter(row=>impactByType.get(row.key)?.vital_few&&impactByType.get(row.key).impact<0);
-  return '<section id="g-contact-performance" class="g-chart-container-box"><div class="g-observed-filters">'+reportChartControls("contact",state,true,false,state.contactView!=='table'&&hasBusinessBounds(bounds))+'</div>'
-    +gSlideResult(gSlideTakeaway(takeaway,'<h4>Facts</h4><p>'+esc(tied.map(row=>row.key).join(', ')+' had the highest volume at '+n0(top.count)+' handled contacts'+(tied.length>1?' each':'')+'.')+'</p>'
+  return {
+    labels:Number.isFinite(target)||low!==maxValue,
+    range:hasBusinessBounds(bounds),
+    takeaway:gSlideTakeaway(takeaway,'<h4>Facts</h4><p>'+esc(tied.map(row=>row.key).join(', ')+' had the highest volume at '+n0(top.count)+' handled contacts'+(tied.length>1?' each':'')+'.')+'</p>'
+      +(hasScopedReferences?'<p>See the Table for requirements by contact type.</p>':'')
       +gNextSteps(priority.map(row=>row.key),'Review handled volume and the unfavorable weighted gap for each contact type.'),{labels:rows.map(row=>row.key)}),
-      '<h4>Contact type volume versus '+esc(ml())+'</h4>'+(state.contactView==="table"?table:graph)
-      +(requirementsShown?'':'<p class="muted">No single requirement is shown for this comparison. See applicable requirements by contact type in the table.</p>'))
-    +'<button type="button" class="g-linkbtn" data-chapter="g-contact-evidence">See contact type results in Evidence</button></section>';
-}
-function requirementsScope(R){
-  return chartScopeText(R,'',R.account_requirements.selection);
+    visual:'<h4>Contact type volume versus '+esc(ml())+'</h4>'+(state.contactView==="table"?table:'<figure class="g-insights-plot-frame">'+graph+'</figure>')
+  };
 }
 function requirementsFields(R,draft){
   var options=R.account_requirements.periods.map(period=>[period.start,period.start+' to '+period.end]);
@@ -4260,20 +4381,36 @@ function closeReadingDetail(){
   readingDetail?.remove();
   readingDetail=null;
 }
+function fitReadingDetail(tip){
+  tip.removeAttribute('data-wide');
+  const text=document.createRange();
+  text.selectNodeContents(tip);
+  const lines=new Set(Array.from(text.getClientRects(),box=>box.top));
+  if(lines.size>3)tip.setAttribute('data-wide','');
+}
 function showReadingDetail(mark,event){
   closeReadingDetail();
   var plot=mark.closest('.dt-plot'),chip=mark.querySelector('.dt-marker-chip');
-  var tip=document.createElement('span'),anchor=(chip||mark).getBoundingClientRect();
+  const group=mark.closest('.g-group-raincloud');
+  var tip=document.createElement('span'),anchor=group?groupMarkAnchor(mark):(chip||mark).getBoundingClientRect();
+  if(group&&(!groupMarkVisible(mark,anchor)||observedState(xR()).groupPin))return;
   tip.className='g-reading-detail';
   if(plot||mark.matches('.dt-gap-point'))tip.setAttribute('data-daily-detail','');
-  tip.textContent=(event.type==='pointerover'&&(mark.historicalPointerDetail?.(event)||mark.dataset.readingPointer))||mark.dataset.readingDetail;
+  const groupLabelPointer=group&&mark.matches('.g-group-label')?mark.dataset.groupBaseDetail:null;
+  tip.textContent=(event.type==='pointerover'&&(mark.historicalPointerDetail?.(event)||mark.dataset.readingPointer||groupLabelPointer))||mark.dataset.readingDetail;
   tip.setAttribute('aria-hidden','true');
   tip.setAttribute('popover','manual');
   (plot||mark).after(tip);
   tip.runPlot=mark.closest('.dt-plot,.g-stability-plot');
   tip.showPopover();
   tip.sourceMark=mark;
+  tip.readingEvent={type:event.type,clientX:event.clientX,clientY:event.clientY};
+  fitReadingDetail(tip);
   readingDetail=tip;
+  if(group){
+    positionGroupReading(tip,event);
+    return;
+  }
   var {width,height}=tip.getBoundingClientRect();
   var x=event.type==='pointerover'?event.clientX:anchor.left+anchor.width/2;
   var y=event.type==='pointerover'?event.clientY:anchor.bottom;
@@ -4306,15 +4443,40 @@ function positionHistoricalReading(tip,{anchorX,anchorY,flipY,left,right,top,bot
   tip.style.left=Math.max(left+8,Math.min(anchorX,right-width-8))/zoom+'px';
   tip.style.top=Math.max(top+8,Math.min(anchorY+height<=bottom-8?anchorY:flipY-height,bottom-height-8))/zoom+'px';
 }
+function positionGroupReading(tip,pointerEvent){
+  const mark=tip.sourceMark, anchor=groupMarkAnchor(mark);
+  const pane=mark.closest('.g-modal-scroll-pane')?.getBoundingClientRect();
+  const heading=mark.closest('.g-question-slide')?.querySelector('.g-slide-heading');
+  const left=Math.max(0,pane?.left??0), right=Math.min(innerWidth,pane?.right??innerWidth);
+  const top=Math.max(0,pane?.top??0,heading?.getBoundingClientRect().bottom??0);
+  const bottom=Math.min(innerHeight,pane?.bottom??innerHeight);
+  const center=(anchor.top+anchor.bottom)/2;
+  if(!groupMarkVisible(mark,anchor)||center<top||center>=bottom){
+    closeReadingDetail();
+    return;
+  }
+  const pointer=pointerEvent?.type==='pointerover';
+  positionHistoricalReading(tip,{anchorX:pointer?pointerEvent.clientX+12:anchor.right+8,
+    anchorY:pointer?pointerEvent.clientY+14:anchor.bottom+8,flipY:pointer?pointerEvent.clientY-8:anchor.top-8,left,right,top,bottom});
+}
 document.addEventListener('pointermove',event=>{
   const mark=readingDetail?.historicalMark;
   if(!mark?.contains(event.target)||event.pointerType==='touch')return;
-  if(mark.historicalPointerDetail)readingDetail.textContent=mark.historicalPointerDetail(event);
+  if(mark.historicalPointerDetail){
+    const updated=mark.historicalPointerDetail(event);
+    if(updated!==readingDetail.textContent){readingDetail.textContent=updated;fitReadingDetail(readingDetail);}
+  }
+  readingDetail.readingEvent={type:'pointerover',clientX:event.clientX,clientY:event.clientY};
   const pane=mark.closest('.g-modal-scroll-pane')?.getBoundingClientRect();
   positionHistoricalReading(readingDetail,{anchorX:event.clientX+12,anchorY:event.clientY+12,flipY:event.clientY-12,
     left:Math.max(0,pane?.left??0),right:Math.min(innerWidth,pane?.right??innerWidth),
     top:Math.max(0,pane?.top??0),bottom:Math.min(innerHeight,pane?.bottom??innerHeight)});
 },{passive:true});
+window.addEventListener('resize',()=>{
+  const tip=readingDetail;
+  if(tip?.sourceMark.isConnected)showReadingDetail(tip.sourceMark,tip.readingEvent);
+  else if(tip)closeReadingDetail();
+});
 for(var name of ['pointerover','focusin','pointerout','focusout']){
   document.addEventListener(name,event=>{
     var mark=event.target.closest?.('[data-reading-detail]');
@@ -4337,7 +4499,18 @@ for(var name of ['pointerover','focusin','pointerout','focusout']){
   });
 }
 document.addEventListener('keydown',event=>{
+  const observed=event.target.closest?.('[data-projection-observed]');
+  if(observed&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
+    const marks=[...observed.ownerSVGElement.querySelectorAll('[data-projection-observed]')];
+    const index=marks.indexOf(observed);
+    const next=event.key==='Home'?marks[0]:event.key==='End'?marks.at(-1):marks[index+(event.key==='ArrowLeft'?-1:1)];
+    if(next&&next!==observed){observed.setAttribute('tabindex','-1');next.setAttribute('tabindex','0');next.focus();}
+    event.stopImmediatePropagation();event.preventDefault();return;
+  }
   if(event.key!=='Escape')return;
+  if(!chartFilter&&!document.querySelector('.g-guide.is-open')&&clearGroupInspection(document.getElementById('g-observed-comparison'))){
+    event.stopImmediatePropagation();event.preventDefault();return;
+  }
   const inspected=resetPointInspection();
   if(inspected||readingDetail?.isConnected){
     readingDetail?.runPlot?.resetRunReference?.();
@@ -4357,7 +4530,7 @@ function readingDetailAttributes(label,pointerLabel){
   return ' aria-label="'+esc(label)+'" data-reading-detail="'+esc(label)+'"'
     +(pointerLabel?' data-reading-pointer="'+esc(pointerLabel)+'"':'');
 }
-function requirementDirection(period,low,high,pos){
+function requirementDirection(period,low,high,pos,showNeutral=false){
   var lower=period.specification?.lower,upper=period.specification?.upper;
   var target=Number.isFinite(period.target)&&typeof period.target_met==="boolean";
   var {start,end,inside:band,tails}=businessScaleBands({lower,upper,target:target?period.target:null,rule:period.target_rule},low,high);
@@ -4375,7 +4548,7 @@ function requirementDirection(period,low,high,pos){
   var chart='<div class="g-requirement-direction" aria-hidden="true">'
     +extensions+shaft
     +(current?.good!==undefined?'<span class="is-current" style="'+span(current.from,current.to)+'"></span>':'')+'</div>';
-  if(start===end||!target&&!hasBusinessBounds({lower,upper}))return {chart:start===end?chart:'',key:''};
+  if(start===end||!target&&!hasBusinessBounds({lower,upper}))return {chart:start===end||showNeutral?chart:'',key:''};
   var relative=value=>100*(value-start)/(end-start)+'%';
   var stops=band.map(part=>part.color+' '+relative(part.from)+' '+relative(part.to));
   return {chart,key:'<i class="g-requirement-arrow-key" aria-hidden="true" style="background:linear-gradient(90deg,'+stops.join(',')+')"></i>'};
@@ -4399,7 +4572,7 @@ function requirementsGraphic(periods,weighted,direction,showLabels=true,showBoun
     var lower=p.specification?.lower,upper=p.specification?.upper;
     var bounds=hasBusinessBounds(p.specification);
     var value=v=>requirementsValue(v,p);
-    var arrow=requirementDirection(showBounds?p:{...p,specification:null},low,high,pos),target=requirementsTarget(p);
+    var arrow=requirementDirection(showBounds?p:{...p,specification:null},low,high,pos,bounds&&!showBounds),target=requirementsTarget(p);
     var actualDetail='Actual · '+value(p.value)+(rows.length>1?' · '+periodLabel(p):'')
       +(typeof p.specification?.conforms==='boolean'?' · '+(p.specification.conforms?'Within':'Outside')+' specification limits':'');
     var targetDetail=target?'Target · '+value(p.target)+' · effective from '+p.effective_start
@@ -4424,13 +4597,13 @@ function requirementsGraphic(periods,weighted,direction,showLabels=true,showBoun
     var labels=showLabels?'<div class="g-requirement-labels" aria-hidden="true">'+references.map(([label,reading,mark,color])=>{
       var position=pos(reading),style='--position:'+position+'%;--mark-color:'+color;
       const mask=!showBounds&&mark==='g-requirement-limit'?' data-masked-spec':'';
-      const sameRounded=label==='Actual'&&references.some(([kind,v])=>kind!=='Actual'&&v!==reading&&chartNumber(v)===chartNumber(reading));
-      const actualStatus=sameRounded&&typeof p.specification?.conforms==='boolean'
+      const collides=value=>label==='Actual'&&Number.isFinite(value)&&value!==reading&&chartNumber(value)===chartNumber(reading);
+      const sameRoundedBound=showBounds&&(collides(lower)||collides(upper));
+      const actualStatus=sameRoundedBound&&typeof p.specification?.conforms==='boolean'
         ?p.specification.conforms?' · Within limits':' · Outside limits'
-        :sameRounded&&typeof p.target_met==='boolean'?p.target_met?' · Meets target':' · Misses target':'';
+        :target&&collides(p.target)?p.target_met?' · Meets target':' · Misses target':'';
       return '<svg class="g-requirement-leader"'+mask+' style="'+style+'"><line x1="0" x2="0" y1="0" y2="100%"/></svg><span class="g-requirement-label"'+mask+' data-mark="'+mark+'" data-position="'
-        +position+'" style="'+style+'">'+esc(label+' '+chartNumber(reading))+(sameRounded&&!showBounds&&typeof p.specification?.conforms==='boolean'
-          ?'<span data-masked-spec>'+esc(actualStatus)+'</span>':esc(actualStatus))+'</span>';
+        +position+'" style="'+style+'">'+esc(label+' '+chartNumber(reading)+actualStatus)+'</span>';
     }).join('')+'</div>':'';
     return '<div class="g-requirement-reading">'+(rows.length>1&&p.first_date?'<h4>'+periodLabel(p)+'</h4>':'')
       +legend+'<div class="g-requirement-plot"><div class="g-requirement-track">'+band
@@ -4442,7 +4615,7 @@ function requirementsGraphic(periods,weighted,direction,showLabels=true,showBoun
         return '<button type="button" class="g-requirement-mark '+mark+'" style="--position:'+pos(reading)
           +'%;"'+(label==='Actual'?pointFocusAttributes(reading):'')+readingDetailAttributes(detail,overlap)+'></button>';
       }).join('')+'</div>'
-      +(arrow.chart||(bounds?'<div class="g-requirement-direction" aria-hidden="true"></div>':''))+labels+axis+'</div></div>';
+      +arrow.chart+labels+axis+'</div></div>';
   }).join('');
 }
 function placeRequirementLabels(area){
@@ -4450,8 +4623,10 @@ function placeRequirementLabels(area){
   if(!width)return;
   var lanes=[],height=0;
   var trackMarks=area.parentElement.querySelectorAll('.g-requirement-track .g-requirement-mark');
+  var labels=area.querySelectorAll('.g-requirement-label');
+  if(labels.length!==trackMarks.length)return;
   var bounds=area.getBoundingClientRect(),zoom=bounds.width/width;
-  for(var [index,label] of [...area.querySelectorAll('.g-requirement-label')].entries()){
+  for(var [index,label] of labels.entries()){
     var mark=trackMarks[index].getBoundingClientRect(),leader=label.previousElementSibling;
     leader.style.setProperty('--leader-left',(mark.left+mark.width/2-bounds.left)/zoom+'px');
     leader.style.setProperty('--leader-top',(mark.top+mark.height/2-bounds.top)/zoom+'px');
@@ -4551,7 +4726,7 @@ function requirementsPanel(R,evidence=false){
     +(spreadFact?'<li>'+esc(spreadFact)+'</li>':'')
     +(checkFacts.length?'<li>Capability checks for the current period.<ul>'+checkFacts.map(fact=>'<li>'+esc(fact)+'</li>').join('')+'</ul></li>':'')
     +(evidence?'':chartPeriodFact(result.selection))+'</ul>';
-  if(evidence)return '<h3>Account requirements</h3><p>'+esc(requirementsScope(R))+'</p>'
+  if(evidence)return '<h3>Account requirements</h3>'+chartAppliedScope(REPORT_CHART_CONTROLS.requirements,R)
     +answers.map(answer=>'<p>'+esc(answer)+'</p>').join('')+(Number.isFinite(weighted.value)?factsHtml:'')+'<p>'+n0(weighted.count)+' '
     +esc(gCountLabel(R).toLowerCase())+' in the selected dates.</p>'+requirementsTable(periods,true)
     +(R.configuration||R.target_mapping_source==='analysis_setup'?'<button type="button" class="g-linkbtn" data-chapter="g-evidence-calculation">See requirement definitions and configuration in Technical evidence</button>':'')
@@ -4955,12 +5130,12 @@ function stabilityEvidence(R){
       return '<dt>Individuals Test '+(index+1)+'</dt><dd>'+esc(description)+' · '+n0(count)+' evaluated windows</dd>';
     }).join('')+'<dt>Moving Range Test 1</dt><dd>One range beyond its upper limit · '+n0(countMR)+' evaluated pairs</dd></dl>';
   }
-  return '<h3>Stability evidence</h3>'+chartScopeTitle(R,'Observed weeks',stabilityScope(R))
+  return '<h3>Stability evidence</h3>'+chartAppliedScope(REPORT_CHART_CONTROLS.stability,R)
     +'<p>Each point pools eligible observations for one complete Monday–Sunday week in the Cockpit scope. A week without eligible observations breaks the trace.</p>'
     +'<p>A business Target is shown when one applicable version covers the entire week. A dash means there is no eligible whole-week target.'
     +(assessment?.status!=='published'&&assessment?.reason?' '+esc(assessment.reason):'')+'</p>'
     +details+'<h4>Weekly readings and absolute changes</h4>'+stabilityTable(R,weeks)+coverage
-    +(events.length?'<h4>Recorded events in plotted weeks</h4>'+gCalendarEvents(events,null,false):'');
+    +(events.length?'<section class="g-stability-recorded-events"><h4>Recorded events in plotted weeks</h4>'+gCalendarEvents(events,null,false)+'</section>':'');
 }
 function stabilityPanel(R){
   var selection=stabilitySelection(R),{weeks,eligible,flagged,rate}=selection,state=observedState(R);
@@ -5029,6 +5204,10 @@ function gCh1(R){
     const stability=gQuestionSlide("g-slide-stability","Was performance stable over time?",stabilityPanel(R));
     body+=split?stability+events+daily:daily+stability;
   }
+  if(gShowsPanel(R,"hourly")&&(R.hourly_heatmap||R.report_panels?.includes("hourly")))
+    body+=gQuestionSlide("g-slide-hourly","When did performance vary by day and hour?",gHourlyHeatmap(R));
+  if(views.includes("time")&&gShowsPanel(R,"volume")&&(R.handled_contacts_by_day?.length||R.report_panels?.includes("volume")))
+    body+=gQuestionSlide("g-slide-volume","When did we handle the most work?",gReportVolume(R));
   if(gShowsPanel(R,"groups")&&views.indexOf("group")!==-1&&R.by_group&&!R.by_groups){
     var grouping=R.scope.group_by==="line_of_business"?"Line of Business":"Contact driver";
     body+=gQuestionSlide("g-slide-group-totals","Where did "+ml()+" differ?",
@@ -5036,6 +5215,9 @@ function gCh1(R){
   }
   if(gShowsPanel(R,"groups"))body+=gQuestionSlide("g-slide-groups","How did performance compare across groups?",gReportGroups(R));
   if(gShowsPanel(R,"distribution"))body+=gQuestionSlide("g-slide-distribution","How widely did performance vary across agents?",gHistogram(R));
+  if(gShowsPanel(R,"agents")&&(R.agent_heatmap||R.report_panels?.includes("agents")))
+    body+=gQuestionSlide("g-slide-agents","How do agents and groups perform across the available measures?",
+      gAgentHeatmap(R)||gSlideTakeaway('No agent and group results are available for this selection.'));
   var faq=[["How was "+ml()+" calculated?",calcText(R)+"."],["What was left out?",R.population_statement?R.population_statement.text:"Evidence lists the records set aside and their reasons."]];
   if(S.page==="full-insights"||!Array.isArray(R.report_panels)){
     body+=xFaq(faq);
@@ -5047,12 +5229,26 @@ function gCountLabel(R=S.result){
     contact_weight:'Handled contacts in eligible periods',contacts_with_pass_outcomes:'Contacts with pass outcomes'};
   return labels[R?.metric?.count_basis]||(metricKind()==='seconds'?'Handled contacts':'Eligible observations');
 }
+function groupCountLabel(R){
+  const metric=R.metric;
+  if(!['scored_contacts','contacts_with_pass_outcomes'].includes(metric.count_basis))return gCountLabel(R);
+  const noun={csat:'Survey responses',qa_score:'QA evaluations'}[metric.metric_id];
+  return noun?noun+(metric.count_basis==='contacts_with_pass_outcomes'?' (contacts with outcomes)':' (scored contacts)'):gCountLabel(R);
+}
+function groupValue(value){
+  return Number.isFinite(value)?groupNumber(value)+' '+durationUnitSymbol():'—';
+}
+function groupNumber(value){return Number.isFinite(value)?displayNumber(value/durationFactor(),2):'—';}
+function groupGap(value){
+  const magnitude=metricKind()==='percent'?displayNumber(Math.abs(value),2)+' percentage points':groupValue(Math.abs(value));
+  return (value>0?'+':value<0?'−':'')+magnitude;
+}
 function scopedAssessmentText(a){if(!a)return '';if(a.status==='no_target_applies')return 'No target or limit applies';if(a.status!=='published')return a.reason||'Comparison unavailable';return (a.periods||[]).map(function(p){var lines=[p.first_date+(p.last_date!==p.first_date?' to '+p.last_date:'')];if(Number.isFinite(p.target))lines.push('target '+num(p.target)+' '+durationUnitSymbol()+': '+resultText(p));if(p.specification.lower!==null)lines.push('lower limit '+num(p.specification.lower)+' '+durationUnitSymbol()+'');if(p.specification.upper!==null)lines.push('upper limit '+num(p.specification.upper)+' '+durationUnitSymbol()+'');if(p.specification.lower!==null||p.specification.upper!==null)lines.push(limitText(p));return lines.join('; ');}).join(' | ');}
 function scopedTargetsHtml(R){var dimensions=R.group_assessments_by_dimension;if(!dimensions)return '';return '<section class="panel scoped-target-evidence"><h2>Group targets and limits</h2><p class="muted">Each requirement applies only to its named group and dates.</p>'+['line_of_business','contact_type'].map(function(dim){return '<h3>'+esc(dim==='line_of_business'?'Lines of Business':'Contact drivers')+'</h3><div class="scroll"><table><thead><tr><th>Group</th><th>Applicable requirement and result</th></tr></thead><tbody>'+dimensions[dim].map(function(a){return '<tr><td>'+esc(a.key)+'</td><td>'+esc(scopedAssessmentText(a))+'</td></tr>';}).join('')+'</tbody></table></div>';}).join('')+'</section>';}
-function gBoxMedianRanks(R,boxes,peer,format){
+function gBoxMedianRanks(R,boxes,peer,format,reference){
   var direction=peer?peer.direction:R.analysis_setup?.direction||R.metric?.direction;
   var assessment=peer?null:R.target_assessment;
-  var band=assessment?.status==="published"&&assessment.overall?.classified?assessment.overall.specification:null;
+  var band=reference===undefined?(assessment?.status==="published"&&assessment.overall?.classified?assessment.overall.specification:null):reference;
   var score={lower_is_better:value=>value,higher_is_better:value=>-value}[direction];
   if(direction==="within_bounds"&&Number.isFinite(band?.lower)&&Number.isFinite(band?.upper)){
     score=value=>Math.max(band.lower-value,value-band.upper,0);
@@ -5061,86 +5257,785 @@ function gBoxMedianRanks(R,boxes,peer,format){
   if(!score||boxes.length<2)return ranks;
   var scores=boxes.map(group=>score(group.box.median)),best=Math.min(...scores),worst=Math.max(...scores);
   if(best===worst)return {...ranks,note:'All eligible group medians are tied on the favorable-direction ranking.'};
-  if(direction!=="within_bounds"&&format(boxes[scores.indexOf(best)].box.median)===format(boxes[scores.indexOf(worst)].box.median)){
+  const extremes=boxes.filter((group,index)=>scores[index]===best||scores[index]===worst);
+  if(extremes.every(group=>format(group.box.median)===format(extremes[0].box.median))){
     return {...ranks,note:'The group medians are indistinguishable at the shown precision.'};
   }
   ranks.best=new Set(boxes.filter((group,index)=>scores[index]===best));
   ranks.worst=new Set(boxes.filter((group,index)=>scores[index]===worst));
   return ranks;
 }
-function gBoxMedianCallouts(R,boxes,peer,format=fcValue,ranks=gBoxMedianRanks(R,boxes,peer,format)){
-  if(ranks.note)return gSlideTakeaway(ranks.note);
-  if(!ranks.best.size)return gSlideTakeaway(boxes.length?'The available group medians do not support a distinct best and worst result.':'No group has an eligible box plot.');
-  var best=[...ranks.best],worst=[...ranks.worst];
-  var names=groups=>groups.map(group=>group.key).join(', ');
-  var typical=groups=>groups.map(group=>group.key+' '+format(group.box.median)+' across '+n0(group.agent_count)+' agents').join('; ');
-  var spread=group=>format(group.box.q1)+' to '+format(group.box.q3);
-  return gSlideTakeaway(names(best)+(best.length===1?' had':' shared')+' the most favorable typical result. '+names(worst)
-    +(worst.length===1?' had':' shared')+' the least favorable.', '<h4>Facts</h4><p>'+esc(typical(best)+'. '+typical(worst)
-      +'. The middle half of eligible agent results ranged from '+spread(best[0])+' in '+best[0].key+' and from '+spread(worst[0])
-      +' in '+worst[0].key+'.')+'</p>'+gNextSteps(worst.map(group=>group.key),
-        'Review the median, spread and eligible agent count for each group in Evidence.'),{labels:[peer?.label,...best.concat(worst).map(group=>group.key)]});
+const GROUP_VIEW_NAMES=[["matrix","Matrix"],["assessment","Matrix details"],["chart","Raincloud"],["table","Raincloud details"]];
+const GROUP_NAMES={...OBSERVED_DIMENSIONS,team_lead:"Team lead",manager:"Manager",training_wave:"Training wave",tenure_group:"Tenure group"};
+const GROUP_BANDS={
+  red:["No clear difference","No lead","#FF9999"],
+  yellow:["Possible difference","Consider","#FFE699"],
+  green:["Difference found","Investigate","#C6E0B4"],
+  unavailable:["Comparison unavailable","—"]
+};
+
+function groupView(R,preferredDimension){
+  const state=observedState(R), {reason,showGroups}=reportGroupScope(R);
+  const presentation=R.group_presentation, metric=R.metric.metric_id;
+  const measure=R.group_comparison?.find(item=>item.id===metric);
+  const available=showGroups?Object.keys(presentation?.dimensions||{}):["team_lead"];
+  const ranked=showGroups?(presentation?.ranked||[]).filter(key=>available.includes(key)):[];
+  const dimensions=[...ranked,...available.filter(key=>!ranked.includes(key)).sort((a,b)=>GROUP_NAMES[a].localeCompare(GROUP_NAMES[b]))];
+  const chartDimensions=showGroups?dimensions.filter(key=>groupViewFor(R,key).filter(group=>group.agent_readings?.length>=4).length>=2):[];
+  const defaultGroup=chartDimensions.find(key=>ranked.includes(key))
+    ??(chartDimensions.includes(state.distribution)?state.distribution:chartDimensions[0])??dimensions[0];
+  const selection=preferredDimension??state.groupDimension;
+  const dim=(preferredDimension==null?chartDimensions:dimensions).includes(selection)?selection:defaultGroup;
+  const work=R.by_groups?.[dim]||[];
+  const totals=new Map(work.map(group=>[group.key,group]));
+  const rows=showGroups?(measure?.groups[dim]||(R.group_charts?.[dim]||[]).map(group=>({...group,...totals.get(group.key)}))):[];
+  const ordered=[...rows].sort((a,b)=>b.count-a.count||a.key.localeCompare(b.key));
+  const plotted=ordered.filter(group=>group.agent_readings?.length>=4);
+  const comparisons=R.group_rank_comparisons?.[metric]||{};
+  const comparison=comparisons[dim];
+  const letters=new Map(comparison?.status==="qualified"?
+    comparison.groups.filter(group=>group.letters.length).map(group=>[group.key,group.letters]):[]);
+  const availableLetters=[...new Set(plotted.flatMap(group=>letters.get(group.key)||[]))].sort();
+  return {state,presentation,measure,dim,defaultGroup,dimensions,chartDimensions,ranked,ordered,plotted,letters,availableLetters,showGroups,reason,comparisons,
+    reference:showGroups?presentation?.dimensions[dim]?.reference:null,view:state.boxView||"matrix"};
 }
-function boxSelection(R,state){
-  if(!R.group_charts)return null;
-  var extra=R.group_comparison||[], selected=R.metric?.metric_id;
-  var peer=extra.find(item=>item.id===state.boxMeasure&&item.id!==selected);
-  var views=peer?.groups||extra.find(item=>item.id===selected)?.groups||{};
-  var labels={...OBSERVED_DIMENSIONS,team_lead:"Team lead",manager:"Manager",training_wave:"Training wave",tenure_group:"Tenure group"};
-  var options=(peer?[]:observedDimensions(R)).concat(Object.keys(views).map(key=>[key,labels[key]]));
-  if(!options.length)return null;
-  var dim=state.distribution;
-  if(!options.some(function(pair){return pair[0]===dim;}))dim=options[0][0];
-  var totals=new Map((R.by_groups?.[dim]||[]).map(g=>[g.key,g]));
-  var groups=views[dim]||(R.group_charts[dim]||[]).map(g=>({...g,...totals.get(g.key)}));
-  var label=peer?peer.label:ML(),axis=label;
-  var format=peer?value=>Number.isFinite(value)?value.toLocaleString('en-US',{maximumSignificantDigits:5})+' '+peer.unit:'—':fcValue;
-  var measureOptions=[[selected,ML()]].concat(extra.filter(item=>item.id!==selected).map(item=>[item.id,item.label]));
-  return {peer,selected,views,extra,labels,options,dim,groups,label,axis,format,measureOptions};
+function groupUnavailable(code){
+  return ({
+    METHOD_PENDING_ADMISSION:"The formal test is inactive for this grouping. You can still review eligible observed results.",
+    TEAM_LEAD_REQUIRED:"Team comparisons need eligible results linked to a team lead.",
+    NO_LEAD_LINKED_CONTACTS:"Team comparisons need eligible results linked to a team lead.",
+    GROUP_DATA_REQUIRED:"Add an agent roster with this grouping.",
+    NO_GROUP_LINKED_CONTACTS:"No eligible results have a recorded value for this grouping.",
+    TOO_FEW_GROUPS:"Too few eligible groups to compare.",
+    NO_ELIGIBLE_CONTACTS:"There are no eligible results to compare.",
+    ALL_TIED:"All eligible readings were the same.",
+    UNSUPPORTED_SOURCE:"A formal comparison is unavailable for this metric or source."
+  })[code]||"There is no formal comparison for this grouping.";
 }
-function boxFilterFields(R,state){
-  var {measureOptions,peer,selected,options,dim}=boxSelection(R,state);
-  return (measureOptions.length>1?observedSelect("g-box-measure","Measure",measureOptions,peer?.id||selected):'')
-    +observedSelect("g-box-dimension","Group by",options,dim);
+function groupScope(R,selection=groupView(R)){
+  const G=selection;
+  return {...R.scope,group:["chart","table"].includes(G.view)?GROUP_NAMES[G.dim]:null};
 }
-function boxPreview(R,state){
-  var {groups,label,labels,dim}=boxSelection(R,state);
-  return {valid:true,text:label+' · '+labels[dim]+' · '+n0(groups.filter(group=>group.box).length)+' of '+n0(groups.length)+' groups with box plots'};
+function joinedChartChoice(id,label,options,value,subject,stepAttribute){
+  const index=options.findIndex(([key])=>key===value);
+  const step=(offset,name,disabled)=>'<button type="button" class="g-compact-chart-control" id="'+id+'-'+name.toLowerCase()+'" '+stepAttribute+'="'+offset+'" aria-label="'+name+' '+subject+'"'+(disabled?' disabled':'')+'>'+name+'</button>';
+  return '<div class="g-chart-view-group g-group-selector" data-chart-selection role="group" aria-label="'+label+' controls">'
+    +'<span class="g-chart-view-choice"><select class="g-compact-chart-control" id="'+id+'" data-observed-chart aria-label="'+label+'">'
+    +options.map(([key,name])=>'<option value="'+esc(key)+'"'+(key===value?' selected':'')+'>'+esc(name)+'</option>').join('')
+    +'</select><i class="g-chart-view-chevron" aria-hidden="true"></i></span>'
+    +step(-1,"Previous",index<=0)+step(1,"Next",index>=options.length-1)+'</div>';
+}
+function groupChoices(id,label,options,value){
+  if(options.length<2)return "";
+  return joinedChartChoice(id,label,options,value,id==='g-box-dimension'?'grouping':'comparison group','data-group-step');
+}
+function groupMatrix(R,G,details=false){
+  const {ranked}=G;
+  if(!ranked.length)return '';
+  if(details){
+    return '<h3 class="g-group-title">Action planning details</h3>'
+      +'<div class="g-group-table" tabindex="0" aria-label="Matrix details"><table><thead><tr><th scope="col">Grouping</th>'
+        +'<th scope="col">Finding</th><th scope="col" class="g-group-count">Fewest agents</th><th scope="col">Action planning</th></tr></thead><tbody>'
+        +ranked.map(key=>{
+          const item=G.presentation.dimensions[key], band=GROUP_BANDS[item.status];
+          return '<tr><th scope="row">'+esc(GROUP_NAMES[key])+'</th><td>'+band[0]+'</td><td class="g-group-count">'
+            +(item?.fewest_agents??'—')+'</td><td>'+band[1]+'</td></tr>';
+        }).join('')+'</tbody></table></div>';
+  }
+  const title='Agent-grouping impact-significance matrix';
+  return '<h3 class="g-group-title">'+title+'</h3>'
+    +'<figure class="g-group-matrix" aria-label="'+title+'"><div class="g-group-bands">'+["red","yellow","green"].map(band=>
+      '<div class="g-group-band" style="--group-band:'+GROUP_BANDS[band][2]+'" role="group" aria-label="'+GROUP_BANDS[band][0]+'">'
+      +ranked.filter(key=>G.presentation.dimensions[key].status===band).map(key=>{
+        const rank=G.presentation.dimensions[key].rank, label=esc(GROUP_NAMES[key]);
+        const canPlot=G.chartDimensions.includes(key);
+        return '<span class="g-group-rank"><b>'+rank+'</b>'+(canPlot
+          ?'<button type="button" class="btn secondary g-compact-chart-control" data-group-open="'+esc(key)+'" aria-label="Open Raincloud for '+label+'">'+label+'</button>'
+          :'<span class="g-group-pillar">'+label+'</span>')+'</span>';
+      }).join('')+'</div>').join('')+'</div><figcaption aria-label="Evidence of a difference gets stronger from left to right">Evidence of a difference gets stronger</figcaption></figure>';
+}
+function groupViewFor(R,dimension){
+  return R.group_comparison?.find(item=>item.id===R.metric.metric_id)?.groups[dimension]||R.group_charts?.[dimension]||[];
+}
+function groupMetricShort(R){
+  return ({aht:'AHT',csat:'CSAT',qa_score:'QA'})[R.metric.metric_id]||ML();
+}
+function groupDetails(R,G,rows=G.ordered,peer=null,evidence=false){
+  if(!rows.length)return '<p role="status">'+esc(G.reason||"There are no eligible group results.")+'</p>';
+  const full=evidence||S.page==="full-insights", label=peer?.label||(evidence?ML():groupMetricShort(R)), unit=peer?.unit||durationUnitSymbol();
+  const grouping=evidence?'Group':GROUP_NAMES[G.dim];
+  const format=peer?value=>Number.isFinite(value)?displayNumber(value,2):'—':groupNumber;
+  const columns=[grouping,'Overall '+label+' ('+unit+')',peer?'Eligible observations':groupCountLabel(R),'Agents included','Typical '+label+' ('+unit+')','Middle half ('+unit+')'];
+  if(full)columns.push('Range without unusual results ('+unit+')','Unusually high or low results ('+unit+')');
+  const showLetters=!peer&&G.letters.size>0;
+  if(showLetters)columns.push('Comparison group');
+  return '<div class="g-group-table g-group-reading-table" tabindex="0" aria-label="Group values and counts"><table><thead><tr>'
+    +columns.map((name,index)=>'<th scope="col"'+([2,3].includes(index)?' class="g-group-count"':'')+'>'+esc(name)+'</th>').join('')
+    +'</tr></thead><tbody>'+rows.map(row=>{
+      const box=row.box;
+      return '<tr><th scope="row">'+esc(row.key)+'</th><td>'+esc(format(row.value))+'</td><td class="g-group-count">'+n0(row.count)
+        +'</td><td class="g-group-count">'+n0(row.agent_count)+'</td>'
+        +(box?'<td>'+esc(format(box.median))+'</td><td>'+esc(format(box.q1)+'–'+format(box.q3))+'</td>'
+          +(full?'<td>'+esc(format(box.lower)+'–'+format(box.upper))+'</td><td>'+esc(box.outliers.map(format).join(', ')||'—')+'</td>':'')
+          :'<td colspan="'+(full?4:2)+'">'+esc(row.box_reason||"Too few agents to show typical "+label)+'</td>')
+        +(showLetters?'<td>'+esc(G.letters.get(row.key)?.join(' ')||'—')+'</td>':'')+'</tr>';
+    }).join('')+'</tbody></table></div>';
+}
+function groupTakeaway(R,G){
+  const {presentation:P,ranked}=G;
+  const leads=(P?.leads||[]).filter(key=>G.dimensions.includes(key)&&G.showGroups);
+  const lead=leads[0], fact=P?.lead_facts[lead];
+  let message=G.reason||"A formal group comparison was unavailable.", detail="", action="";
+  if(lead){
+    const names=leads.slice(0,3).map(key=>GROUP_NAMES[key]);
+    message=new Intl.ListFormat('en').format(names)+(names.length===1?' is an action-planning lead.':' are action-planning leads.');
+    const target=P.dimensions[lead].reference?.target;
+    const direction=R.analysis_setup?.direction||R.metric.direction;
+    const pair=fact?.pair;
+    const smaller=pair?.median_gap<0?pair.first:pair?.second, larger=smaller===pair?.first?pair?.second:pair?.first;
+    const testedOnly=pair&&G.comparisons[lead]?.groups?.some(group=>[pair.first,pair.second].includes(group.key)&&group.excluded_overlap_agents>0);
+    const measuredSubject=testedOnly?'Among agents included in the comparison, typical ':'Typical ';
+    const targetCount=(key,side)=>{
+      const count=fact.counts[key];
+      return n0(count[side])+' of '+n0(count.agents)+' agents in '+key+' '+(side==="met"?'met':'missed')+' the '+groupValue(target)+' target';
+    };
+    if(fact?.kind==="target_pair"){
+      detail=targetCount(fact.adverse,"missed")+'. '+targetCount(fact.favorable,"met")+'.';
+      const agrees=pair.median_gap!==0&&(direction==='lower_is_better'&&fact.adverse===larger||direction==='higher_is_better'&&fact.adverse===smaller);
+      message+=agrees?' '+measuredSubject+ml()+' was '+(metricKind()==='seconds'?'longer':'higher')+' in '+larger+' than in '+smaller+'.'
+        :' Most agents in '+fact.adverse+' missed the target, while most in '+fact.favorable+' met it.';
+      action='Review where '+fact.adverse+' missed the target and compare how it and '+fact.favorable+' handled similar contacts.';
+    }else if(fact?.kind==="pair_gap"){
+      message+=' '+measuredSubject+ml()+' was '+(metricKind()==='seconds'?'longer':'higher')+' in '+larger+' than in '+smaller+'.';
+      detail=measuredSubject+ml()+' in '+larger+' was '+groupGap(Math.abs(pair.median_gap)).slice(1)+' '+(metricKind()==='seconds'?'longer':'higher')+' than in '+smaller+'.';
+      action=direction==='lower_is_better'?(metricKind()==='seconds'?'Review where the extra time occurs in '+larger+'.':'Review where the higher readings occur in '+larger+'.')
+        :direction==='higher_is_better'?'Review where '+smaller+' scores lower and compare it with '+larger+'.'
+        :'Review the observed gap between '+smaller+' and '+larger+'.';
+    }else if(fact?.kind==="target_group"){
+      detail=targetCount(fact.group,fact.outcome)+'.';
+      message+=' Most agents in '+fact.group+' '+(fact.outcome==='missed'?'missed':'met')+' the target.';
+      action=fact.outcome==='missed'?'Review where '+fact.group+' missed the target.':'Review what helped '+fact.group+' meet the target.';
+    }else action='Review the differences across '+GROUP_NAMES[lead]+' groups.';
+  }else if(ranked.length){
+    const key=ranked.find(key=>P.dimensions[key].status==="yellow")||ranked[0];
+    const item=P.dimensions[key];
+    if(item.status==="yellow"){
+      message=GROUP_NAMES[key]+' showed a possible difference'+(item.enough_agents?'.':', with too few agents to be sure.');
+    }else{
+      message='No clear difference was found across '+GROUP_NAMES[key]+' groups.';
+    }
+  }
+  const dates=G.showGroups?'<ul>'+chartPeriodFact(R.scope)+'</ul>':'';
+  const labels=[...leads.slice(0,3).map(key=>GROUP_NAMES[key]),fact?.pair?.first,fact?.pair?.second,fact?.group].filter(Boolean);
+  return gSlideTakeaway(message,(detail||dates?'<h4>Facts</h4>'+(detail?'<p>'+esc(detail)+'</p>':'')+dates:'')
+    +(action?'<h4>Next Steps</h4><p>'+esc(action)+'</p>':''),{labels});
+}
+function groupEvidenceProbability(value, logValue){
+  if(!Number.isFinite(logValue))return String(value);
+  const power=Math.floor(logValue/Math.LN10);
+  return Math.exp(logValue-power*Math.LN10).toPrecision(4)+' × 10^'+power;
+}
+function groupEvidence(R,G,generated=false){
+  if(!G.showGroups)return '<p>'+esc(G.reason)+'</p>';
+  const P=G.presentation;
+  if(!P)return '<p>No group evidence is available for this result.</p>';
+  const leads=P.leads.filter(key=>G.dimensions.includes(key)), lead=leads[0];
+  const assessmentKeys=[...new Set([...G.dimensions,...Object.keys(G.comparisons)])];
+  const assessment=assessmentKeys.map(key=>{
+    const result=G.comparisons[key], coverage=result?.coverage;
+    const item=P.dimensions[key]??{status:"unavailable",p:null,reason_code:result?.reason_code};
+    const people=!Object.hasOwn(OBSERVED_DIMENSIONS,key);
+    const pairs=result?.pairs||[];
+    const omnibus=result?.omnibus||result?.screening?.omnibus;
+    return '<details><summary>'+esc(GROUP_NAMES[key])+' · '+GROUP_BANDS[item.status][0]+'</summary>'
+      +(item.p===null?'<p>'+esc(result?.reason||groupUnavailable(item.reason_code))+'</p>':
+        '<p>Kruskal–Wallis '+(result.screening?'exploratory screen':'omnibus')+' · p = '+groupEvidenceProbability(item.p,omnibus?.log_p)
+          +(omnibus?' · H = '+omnibus.h+' · Degrees of freedom: '+omnibus.df:'')+' · Fewest tested agents: '+n0(item.fewest_agents)+'</p>')
+      +(result&&!pairs.length?'<p>Pairs were withheld. '+esc(result.reason||'This result did not qualify for pairwise tests.')+'</p>':'')
+      +(result?.omnibus_assessment?.interpretation?'<p>Technical interpretation: '+esc(result.omnibus_assessment.interpretation)+'</p>':'')
+      +(result?.provenance?.p_basis?'<p>Probability calculation: '+esc(result.provenance.p_basis)+'</p>':'')
+      +(result?.provenance?.independence_assumption?'<p>'+esc(result.provenance.independence_assumption)+'</p>':'')
+      +(coverage?'<p>'+(item.p===null?'Eligible comparison population: ':'Test family: ')+n0(coverage.family_agents)+' distinct agents · '+n0(coverage.agents_in_multiple_groups)
+        +' agents across multiple groups. '+(people?'Agents in multiple groups remain in the descriptive groups and are excluded from the candidate test family.':'The rank inputs use one pooled reading per agent and work group.')+'</p>':'')
+      +(coverage?'<p>'+[Number.isFinite(coverage.family_agent_observations)?n0(coverage.family_agent_observations)+' agent-by-group readings':'',
+        n0(coverage.family_contacts)+' eligible source observations in the family',n0(coverage.contacts_from_agents_in_multiple_groups)+' source observations from agents in multiple groups'].filter(Boolean).join(' · ')+'</p>':'')
+      +(result?.provenance?.source_revision?'<p>Source revision '+esc(result.provenance.source_revision)
+        +(result.provenance.roster_revision?' · Roster revision '+esc(result.provenance.roster_revision):'')+'</p>':'')
+      +(result?.groups?.length?'<ul>'+result.groups.map(group=>'<li>'+esc(group.key)+' · '+n0(group.agent_count)
+        +(group.status==='excluded'?' agents outside the tested family':item.p===null?' eligible agents before assessment':result.screening?' screened agents':' tested agents')
+        +(group.median===null?'':' · Median '+esc(groupValue(group.median)))
+        +' · '+n0(group.observation_count)+' eligible observations'+(Number.isFinite(group.mean_rank)?' · Mean rank '+displayNumber(group.mean_rank,2):'')
+        +(group.excluded_overlap_agents?' · '+n0(group.excluded_overlap_agents)+' overlapping agents excluded':'')
+        +(group.reason?' · '+esc(group.reason):'')+'</li>').join('')+'</ul>':'')
+      +(pairs.length?'<ul>'+pairs.map(pair=>'<li>'+esc(pair.first)+' versus '+esc(pair.second)
+        +(Number.isFinite(pair.p_adjusted)?' · Median gap '+esc(groupGap(pair.median_gap))+' · Dunn z = '+pair.z
+          +' · Raw p = '+groupEvidenceProbability(pair.p,pair.log_p)+' · Holm p = '+groupEvidenceProbability(pair.p_adjusted,pair.log_p_adjusted)+' · '+(pair.status==="different"?'Difference detected':'No difference detected')
+          :' · '+esc(pair.reason||'Pair unavailable'))+'</li>').join('')+'</ul>':'')
+      +'</details>';
+  }).join('');
+  const leadFact=P.lead_facts[lead];
+  const selected=P.dimensions[G.dim];
+  const counts=new Map(Object.entries(selected?.target_counts||{})), selectionCounts=[...counts.values()];
+  const reference=selected?.reference;
+  const targetRule={at_or_below:'at or below',at_or_above:'at or above'}[reference?.rule];
+  const commonTarget=Number.isFinite(reference?.target)&&targetRule;
+  const references=reference?[['Target '+(targetRule||''),reference.target],['Inclusive lower limit',reference.lower],['Inclusive upper limit',reference.upper]]
+    .filter(([,value])=>Number.isFinite(value)).map(([label,value])=>label+' '+groupValue(value)):[];
+  const peerGaps=new Map((selected?.peer_gaps||[]).map(row=>[row.key,row]));
+  const majority=selectionCounts.filter(count=>count.missed*2>count.agents).length;
+  const missShare=(n,total)=>displayNumber(100*n/total,1)+'%';
+  const selectedMajority=leadFact?.kind==='target_group'?leadFact.counts[leadFact.group]:null;
+  const contrastCount=leadFact?.kind==='target_pair'?(G.comparisons[lead]?.pairs||[]).filter(({first,second,status})=>{
+    if(status!=='different')return false;
+    if(!Object.hasOwn(leadFact.counts,first)||!Object.hasOwn(leadFact.counts,second))return false;
+    const a=leadFact.counts[first], b=leadFact.counts[second];
+    return a.missed*2>a.agents&&b.met*2>b.agents||b.missed*2>b.agents&&a.met*2>a.agents;
+  }).length:0;
+  const namedRefs=R.group_assessments_by_dimension?.[G.dim]||[];
+  const peers=(R.group_comparison||[]).filter(item=>item.id!==R.metric.metric_id);
+  const rationale={target_pair:'A detected pair had opposite strict target majorities. The pair was chosen by number missing target, missed share, met share and sorted pair key.',
+    pair_gap:'The detected pair has the largest nonzero observed median gap. Equal gaps favor the larger smaller-group population, then the sorted pair key.',
+    target_group:selectedMajority?'Selected '+leadFact.group+' from groups with a strict target majority. '+n0(selectedMajority[leadFact.outcome])+' of '+n0(selectedMajority.agents)+' agents '+(leadFact.outcome==='missed'?'missed':'met')+' the target.':null,
+    grouping:'No pair gap or target majority supported a more specific fact.'}[leadFact?.kind];
+  const unit=durationUnitSymbol(), gapUnit=metricKind()==='percent'?'percentage points':unit;
+  return '<h3>Group performance evidence</h3>'+chartAppliedScope({scope:()=>groupScope(R,G)},R)
+    +(lead?'<h4>Generated lead</h4><p>'+esc(GROUP_NAMES[lead])+' · '+'First qualifying grouping in Matrix order.'+'</p>':'')
+    +(rationale?'<p>'+esc(rationale)+(leadFact.pair?' Selected pair: '+esc(leadFact.pair.first)+' and '+esc(leadFact.pair.second)+'.':'')
+      +(contrastCount?' Eligible target contrasts: '+n0(contrastCount)+'.':'')+'</p>':'')
+    +'<h4>'+(generated?'Generated grouping':'Current grouping')+' · '+esc(GROUP_NAMES[G.dim])+'</h4>'
+    +(selected?.reference_reason?'<p>'+esc(selected.reference_reason)+'</p>':'')
+    +(references.length?'<p>'+esc(references.join(' · ')+(reference.version?' · Version '+reference.version:'')
+      +(reference.start?' · Effective from '+reference.start:'')+(reference.end?' · Until '+reference.end+' (exclusive)':''))+'</p>':'')
+    +'<h4>Target attainment and group gaps by '+esc(GROUP_NAMES[G.dim])+'</h4>'
+    +(!commonTarget?'<p>No applicable common target for this grouping.</p>':selectionCounts.length?'<p>'+n0(majority)+' of '+n0(selectionCounts.length)
+      +' eligible groups ('+missShare(majority,selectionCounts.length)+') had most agents miss the '+esc(groupValue(reference.target))+' target.</p>':'')
+    +(G.plotted.length?'<div class="g-group-table" tabindex="0" aria-label="All eligible target and peer comparisons"><table><thead><tr>'
+      +['Group','Eligible agents','Met target','Missed target','Observed median ('+unit+')','Readings in other groups','Median of other groups ('+unit+')','Group minus others ('+gapUnit+')']
+        .map((label,i)=>'<th scope="col"'+([1,2,3,5].includes(i)?' class="g-group-count"':'')+'>'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'
+      +G.plotted.map(row=>{
+        const count=counts.get(row.key), peer=peerGaps.get(row.key);
+        return '<tr><th scope="row">'+esc(row.key)+'</th><td class="g-group-count">'+n0(row.agent_count)+'</td><td class="g-group-count">'+(count?n0(count.met):'—')
+          +'</td><td class="g-group-count">'+(count?n0(count.missed)+' ('+missShare(count.missed,count.agents)+')':'—')+'</td><td>'+esc(groupNumber(row.box.median))
+          +'</td><td class="g-group-count">'+n0(peer?.peer_count??0)+'</td><td>'+esc(groupNumber(peer?.peer_typical))+'</td><td>'+esc(groupNumber(peer?.gap))+'</td></tr>';
+      }).join('')+'</tbody></table></div><p>Observed gaps versus the other groups use the pooled agent-by-group readings in the other eligible groups. An agent can contribute to several work groups.</p>'
+      :'<p>No group met the four-agent chart minimum.</p>')
+    +'<h4>Comparison qualification</h4><p>Formal results require a qualified test and at least five tested agents per group. The primary cutoff is p ≤ .05 and the exploratory entry uses p ≤ .10. Letters summarize the complete Holm-adjusted family when it detects a difference.</p>'+assessment
+    +'<details><summary>Interpretation of test results</summary><div class="g-group-table"><table><thead><tr><th scope="col">Technical interpretation</th><th scope="col">Action planning</th></tr></thead><tbody>'
+    +[['Significant','Investigate'],['Significant (at 90% confidence)','Consider'],['Significant - Inconclusive impact','Consider'],
+      ['Significant (at 90% confidence) - Inconclusive impact','Consider'],['Not significant','No lead'],['Not significant - No Impact','No lead']]
+      .map(([label,action])=>'<tr><th scope="row">'+label+'</th><td>'+action+'</td></tr>').join('')+'</tbody></table></div></details>'
+    +'<h4>Group values and counts</h4>'+groupDetails(R,G,G.ordered,null,true)
+    +'<h4>How the comparison was worked out</h4><p>Each eligible agent contributes one pooled result per group. Every cloud uses the same smoothing and height scales. The pooled group result weights by the eligible observations shown in the table.</p>'
+    +'<p>Whiskers reach the outermost observed values within 1.5 times the interquartile range from the first and third quartiles. Readings outside the whiskers stay in the group calculations.</p>'
+    +(namedRefs.length?'<h4>Group references</h4><ul>'+namedRefs.map(item=>'<li>'+esc(item.key)+' · '+esc(scopedAssessmentText(item))+'</li>').join('')+'</ul>':'')
+    +(peers.length?'<details><summary>Other supplied measures</summary>'+peers.map(peer=>'<h4>'+esc(peer.label)+'</h4>'
+      +Object.entries(peer.groups).map(([key,rows])=>'<details><summary>'+esc(GROUP_NAMES[key])+'</summary>'+groupDetails(R,G,rows,peer,true)+'</details>').join('')).join('')+'</details>':'');
+}
+
+function groupGuide(R){
+  const G=groupView(R);
+  if(!G.showGroups)return '<p>'+esc(G.reason)+'</p>';
+  const planning={red:'Not usable for action planning',yellow:'Can be considered for action planning',green:'Should be investigated for action planning'};
+  const card=(title,body,tone='')=>'<div'+(tone?' class="g-guide-'+tone+'"':'')+'><dt>'+title+'</dt><dd>'+body+'</dd></div>';
+  const pair='<dl class="g-guide-ranges g-locked-guide-ranges g-group-guide-questions">';
+  if(G.view==="matrix"){
+    return '<div class="g-group-guide-bands">'+["red","yellow","green"].map(key=>'<div style="--group-band:'
+      +GROUP_BANDS[key][2]+'"><strong>'+key[0].toUpperCase()+key.slice(1)+'</strong><br>'+planning[key]+'</div>').join('')+'</div>'
+      +(!G.ranked.length?'<p>No formal group comparison is available for the current result.</p>':'');
+  }
+  if(G.view==="assessment")return '<h5>Did the groups look different?</h5>'+pair
+    +card('Clear difference','The groups are worth investigating.','favorable')+card('Possible or no clear difference','Check the action planning column.')+'</dl>'
+    +'<h5>Were there enough agents?</h5>'+pair
+    +card('Enough agents','Check what the comparison found.','favorable')+card('Too few agents','Be careful drawing a conclusion.')+'</dl>'
+    +'<div class="g-group-table g-group-guide-results"><table><thead><tr><th scope="col">Result</th><th scope="col">Action planning</th></tr></thead><tbody>'
+    +[['green','favorable'],['yellow','caution'],['red','adverse']].map(([key,tone])=>'<tr><th scope="row">'+GROUP_BANDS[key][0]
+      +'</th><td class="g-guide-'+tone+'">'+planning[key]+'</td></tr>').join('')+'</tbody></table></div>';
+  if(G.view==="table")return '<p>When two groups have letters and none match, a difference was found.</p>';
+  const direction=R.analysis_setup?.direction||R.metric.direction, lower=direction==='lower_is_better';
+  const directional=lower||direction==='higher_is_better';
+  const cloud=(x,y,dots=false)=>'<g transform="translate('+x+' '+y+')"><path class="g-group-guide-cloud" d="M-31 0C-22 0-17-4-11-11S1-23 9-14 16-4 24-2L31 0Z"/>'
+    +(dots?[-21,-12,-5,6,17].map(dot=>'<circle cx="'+dot+'" cy="8" r="2"/>').join(''):'')+'</g>';
+  const art=(height,content)=>'<svg class="g-group-guide-art" width="144" height="'+height+'" viewBox="0 0 144 '+height+'" aria-hidden="true" focusable="false">'+content+'</svg>';
+  const side=x=>art(49,(directional?'<line class="g-group-reference target" x1="72" y1="3" x2="72" y2="46"/>'
+    :direction==='within_bounds'?'<path class="g-group-reference" d="M52 3V46M92 3V46"/>':'')+cloud(x,31,true));
+  const peers=standout=>art(79,cloud(54,21)+cloud(standout?106:58,47)+cloud(49,73)
+    +(standout?'<rect x="3" y="24" width="138" height="28" rx="5"/>':''));
+  return '<h5>'+ (directional?'Which way is better?':'How do the readings compare?')+'</h5>'+pair
+    +card(directional?'Favorable':'Lower readings',side(directional&&!lower?101:43),directional?'favorable':'')
+    +card(directional?'Unfavorable':'Higher readings',side(directional&&!lower?43:101),directional?'adverse':'')+'</dl>'
+    +'<p>'+(directional?'For '+esc(ml())+', '+(lower?'lower':'higher')+' is better. If there is a target line, look for where most of the cloud sits. The green side shows better results.'
+      :direction==='within_bounds'?'When an allowed range applies, compare the readings with its applicable limits.':'This metric is monitored without a favorable direction.')+'</p>'
+    +'<h5>Which group stands apart?</h5>'+pair+card('Looks similar to peers',peers(false))+card('Stands apart',peers(true))+'</dl>'
+    +'<p>'+(directional?'If a group stands apart with worse results, look for ways to help it improve. If it stands apart with better results, look for practices it could share.':'Use the position of each cloud to compare groups.')+'</p>';
+}
+function groupDensityScale(values,reference){
+  const sorted=values.slice().sort((a,b)=>a-b), n=sorted.length;
+  const sample=p=>{
+    const rank=p*(n-1), at=Math.floor(rank);
+    return sorted[at]+(sorted[Math.min(at+1,n-1)]-sorted[at])*(rank-at);
+  };
+  const first=sorted[0], last=sorted[n-1], span=last-first;
+  const center=sample(.5), offset=span||Math.abs(center)||1;
+  const normalized=sorted.map(value=>(value-center)/offset);
+  const mean=normalized.reduce((sum,n)=>sum+n,0)/n;
+  const deviation=Math.sqrt(normalized.reduce((sum,n)=>sum+(n-mean)**2,0)/Math.max(1,n-1))*offset;
+  const quartiles=(sample(.75)-sample(.25))/1.34;
+  const bandwidth=Math.max(.9*(Math.min(deviation,quartiles)||deviation||offset*.025)*n**(-.2),offset*1e-6);
+  const extent=[first,last,...[reference?.target,reference?.lower,reference?.upper].filter(Number.isFinite)];
+  let min=Math.min(...extent),max=Math.max(...extent);
+  const lo=Math.min(min,Math.max(0,first-3*bandwidth)), hi=Math.max(max,last+3*bandwidth);
+  return {lo,hi,bandwidth};
+}
+function groupReadingLanes(values,x,numbered){
+  const repetitions=new Map();
+  values.forEach(value=>repetitions.set(value,(repetitions.get(value)||0)+1));
+  const ends=[];
+  return [...repetitions].map(([value,count])=>{
+    const px=x(value), margin=(count>1?27:13)+(numbered?5:0);
+    let lane=ends.findIndex(last=>last<=px);
+    if(lane<0)lane=ends.length;
+    ends[lane]=px+margin;
+    return {value,count,x:px,lane};
+  });
+}
+function groupReferenceStatus(value,reference,bounds){
+  const target=Number.isFinite(reference?.target)&&['at_or_below','at_or_above'].includes(reference.rule);
+  const range=bounds&&hasBusinessBounds(reference);
+  if(!target&&!range)return hasBusinessBounds(reference)?'Allowed range hidden':'No target or allowed range applies';
+  const applied={target:target?reference.target:null,rule:reference.rule,lower:range?reference.lower:null,upper:range?reference.upper:null};
+  return runReadingRequirements(value,applied,'',groupValue,groupGap).replace('specification limits','the allowed range');
+}
+function groupChartTitle(G){return ML()+' by '+GROUP_NAMES[G.dim];}
+function wrapGroupName(name,width,measure){
+  const lines=[];
+  let line='';
+  for(const word of name.trim().split(/\s+/)){
+    const next=line?line+' '+word:word;
+    if(measure(next)<=width){line=next;continue;}
+    if(line)lines.push(line);
+    line='';
+    for(const char of word){
+      if(line&&measure(line+char)>width){lines.push(line);line='';}
+      line+=char;
+    }
+  }
+  if(line)lines.push(line);
+  return lines;
+}
+function groupRaincloud(R,G,trackWidth=640){
+  const chartTitle=groupChartTitle(G);
+  if(G.plotted.length<2)return '';
+  const {reference}=G, labels=chartLabelsShown(G.state,"box"), bounds=showSpecifications(G.state,"box");
+  const shorthand=groupMetricShort(R);
+  const font=getComputedStyle(document.documentElement).getPropertyValue('--font-family').trim()||'sans-serif';
+  const measure=document.createElement('canvas').getContext('2d');
+  const labelText=row=>row.key+(palette.get(row.key).cue?' · '+palette.get(row.key).cue:'');
+  const palette=groupRaincloudPalette(G.plotted.map(row=>row.key));
+  measure.font='700 12px '+font;
+  const nameWidth=G.plotted.reduce((width,row)=>Math.max(width,measure.measureText(labelText(row)).width+14),100);
+  let labelWidth=Math.min(156,Math.floor(trackWidth*.24),nameWidth);
+  for(const row of G.plotted){
+    measure.font='12px '+font;
+    labelWidth=Math.max(labelWidth,measure.measureText(n0(row.agent_count)+' agents').width+14);
+    if(labels){
+      measure.font='700 11px '+font;
+      labelWidth=Math.max(labelWidth,measure.measureText((G.letters.get(row.key)||[]).join(' ')).width+26);
+    }
+  }
+  labelWidth=Math.ceil(labelWidth);
+  const W=Math.max(60,trackWidth-labelWidth), left=12, right=W-32;
+  const scale=groupDensityScale(G.plotted.flatMap(row=>row.agent_readings),reference);
+  if(!Number.isFinite(scale.hi-scale.lo)||scale.hi<=scale.lo)return '<h3 class="g-group-title">'+esc(chartTitle)+'</h3><p>The readings exceed the chart’s numeric range. See Raincloud details.</p>';
+  const x=value=>left+(right-left)*(value-scale.lo)/(scale.hi-scale.lo);
+  const at=f=>scale.lo+(scale.hi-scale.lo)*f;
+  const ticks=Array.from({length:7},(_,i)=>at(i/6));
+  const samples=Array.from({length:101},(_,i)=>at(i/100));
+  const density=rows=>samples.map(value=>rows.reduce((sum,reading)=>sum+Math.exp(-.5*((value-reading)/scale.bandwidth)**2),0)/rows.length);
+  const densities=G.plotted.map(row=>density(row.agent_readings));
+  const peak=densities.reduce((peak,series)=>Math.max(peak,...series),Number.MIN_VALUE);
+  const coincident=bounds&&hasBusinessBounds(reference)&&reference.lower===reference.upper;
+  const limitMarks=coincident?[["Lower / upper limit","limit",reference.lower]]:[["Lower limit","limit",reference?.lower],["Upper limit","limit",reference?.upper]];
+  const referenceMarks=[...(bounds?limitMarks:[]),["Target","target",reference?.target]]
+    .filter(entry=>Number.isFinite(entry[2]));
+  const grid=height=>ticks.map(value=>'<line class="g-group-grid" x1="'+x(value)+'" x2="'+x(value)+'" y2="'+height+'"/>').join('');
+  const marks=height=>referenceMarks.map(([name,type,value])=>'<line class="g-group-reference '+type+'" x1="'+x(value)+'" x2="'+x(value)+'" y2="'+height+'"/>').join('');
+  const band=height=>bounds&&hasBusinessBounds(reference)?'<rect class="g-group-allowed" x="'+x(reference.lower??scale.lo)+'" y="0" width="'+Math.max(0,x(reference.upper??scale.hi)-x(reference.lower??scale.lo))+'" height="'+height+'"/>':'';
+  const ranks=gBoxMedianRanks(R,G.plotted,null,groupValue,reference);
+  const picked=G.availableLetters.includes(G.state.groupLetter)?G.state.groupLetter:"";
+  const rows=G.plotted.map((row,index)=>{
+    const {median,q1,q3}=row.box, members=G.letters.get(row.key)||[];
+    const name=esc(row.key), rowKey=esc(row.key), tone=palette.get(row.key);
+    measure.font='700 12px '+font;
+    const lines=wrapGroupName(labelText(row),labelWidth-14,text=>measure.measureText(text).width);
+    const dots=groupReadingLanes(row.agent_readings,x,Boolean(tone.cue));
+    const height=Math.max(20+18*(lines.length+1+Number(labels&&members.length>0)),72+14*dots.reduce((lane,dot)=>Math.max(lane,dot.lane),0));
+    const rank=ranks.best.has(row)?'Most favorable observed median':ranks.worst.has(row)?'Least favorable observed median':'';
+    const detail=[row.key,n0(row.agent_count)+' agents','Observed median '+groupValue(median),'Middle half '+groupValue(q1)+' to '+groupValue(q3),
+      rank,members.length?'Comparison '+(members.length===1?'group ':'groups ')+members.join(' '):''].filter(Boolean).join(' · ');
+    const points=samples.map((sample,i)=>[x(sample),44-31*densities[index][i]/peak]);
+    const path='M'+left+' 44V'+points[0][1]+points.slice(1).map(([px,py],i)=>{
+      const [previousX,previousY]=points[i];
+      return 'Q'+previousX.toFixed(2)+' '+previousY.toFixed(2)+' '+((previousX+px)/2).toFixed(2)+' '+((previousY+py)/2).toFixed(2);
+    }).join('')+'L'+right+' '+points.at(-1)[1]+'V44Z';
+    const mask='g-group-wash-'+index;
+    const color=ranks.best.has(row)?" favorable":ranks.worst.has(row)?" adverse":"";
+    const letterStyle=picked&&members.length?(members.includes(picked)?" match":" miss"):"";
+    return '<div class="g-group-row'+letterStyle+'" data-group-row="'+rowKey+'" data-group-members="'+esc(members.join(' '))+'" data-group-peers="'+esc(JSON.stringify(groupReviewPeers(G,row.key)))+'" style="--group-tone:'+tone.color+'">'
+      +'<div class="g-group-label'+color+'" tabindex="0" role="button" aria-pressed="false" data-group-mark="cloud" data-group-base-detail="'+esc(detail)+'"'+readingDetailAttributes(detail)+'><strong>'+lines.map(esc).join('<br>')+'</strong>'
+      +'<span>'+n0(row.agent_count)+' agents</span>'+(labels&&members.length?'<span class="g-group-letter">'+esc(members.join(' '))+'</span>':'')+'</div>'
+      +'<svg viewBox="0 0 '+W+' '+height+'" style="height:'+height+'px" preserveAspectRatio="none" aria-label="'+name+' distribution ('+esc(durationUnitSymbol())+')">'
+      +'<defs><clipPath id="g-group-track-'+index+'"><rect width="'+(right+.5)+'" height="'+height+'" rx="4"/></clipPath>'
+      +'<mask id="'+mask+'"><rect width="'+W+'" height="'+height+'" fill="white"/><path d="'+path+'" fill="black"/></mask></defs>'
+      +'<g clip-path="url(#g-group-track-'+index+')"><g mask="url(#'+mask+')">'+band(height)+'</g>'+grid(height)+marks(height)+'</g>'
+      +'<path class="g-group-cloud" data-group-cloud data-group-base-detail="'+esc(detail)+'"'+readingDetailAttributes(detail)+' d="'+path+'"/>'
+      +'<line class="g-group-middle" x1="'+x(q1)+'" x2="'+x(q3)+'" y1="44" y2="44"/>'
+      +groupPlotMark("typical",row.key,x(median),41,row.key+' · Typical '+shorthand+' '+groupValue(median)+' across '+n0(row.agent_count)+' agents · '+groupReferenceStatus(median,reference,bounds),'<line class="g-group-middle" x1="0" x2="0" y1="-6" y2="6"/><rect class="g-group-hit" x="-7" y="-8.5" width="14" height="17"/>',median,tone.cue)
+      +dots.map(({value,count,x:px,lane},i)=>groupPlotMark("dot",row.key,px,56+14*lane,
+        row.key+' · '+(count===1?'Agent result':n0(count)+' agents at')+' '+groupValue(value)+' · '+groupReferenceStatus(value,reference,bounds),
+        '<circle class="g-group-hit" r="8"/><circle class="g-group-dot-ring" r="'+(tone.cue?8.25:5.75)+'"/><circle class="g-group-dot" r="'+(tone.cue?6:3.5)+'"/>'
+        +(tone.cue?'<text class="g-group-cue" y="2.8" text-anchor="middle">'+tone.cue+'</text>':'')
+        +(count>1?'<text class="g-group-repeat" x="8" y="3">×'+count+'</text>':''),value,tone.cue,i)).join('')
+      +'</svg></div>';
+  });
+  const scaleRail=groupScaleRail(reference,bounds,x,left,right);
+  const lanes=[], scaleBottom=scaleRail?34:0;
+  measure.font='600 11px '+font;
+  const captions=labels?referenceMarks.map(([label,type,value])=>{
+    label+=' '+chartNumber(value);
+    const size=Math.ceil(measure.measureText(label).width)+12;
+    const center=Math.max(size/2+4-labelWidth,Math.min(W-size/2-4,x(value))), start=center-size/2;
+    return {label,type,value,size,center,start};
+  }).sort((a,b)=>a.start-b.start):[];
+  const callouts=captions.map(({label,type,value,size,center,start})=>{
+    let lane=lanes.findIndex(end=>end+6<=start);
+    if(lane<0)lane=lanes.length;
+    lanes[lane]=start+size;
+    const y=scaleBottom+5+lane*21;
+    return '<g class="g-group-caption '+type+'" data-group-reference-x="'+x(value)+'"><path d="M'+x(value)+' 0V'+(y-3)+'L'+center+' '+y
+      +'"/><rect x="'+start+'" y="'+y+'" width="'+size+'" height="17" rx="3"/><text x="'+center+'" y="'+(y+12)+'" text-anchor="middle">'+label+'</text></g>';
+  }).join('');
+  const axisTop=scaleBottom+(lanes.length?10+lanes.length*21:5);
+  const footer='<svg viewBox="0 0 '+W+' '+(axisTop+44)+'" style="height:'+(axisTop+44)+'px" preserveAspectRatio="none" aria-label="'+esc(ML()+' scale ('+durationUnitSymbol()+')')+'">'
+    +scaleRail+callouts+'<line class="g-group-axis" x1="'+left+'" x2="'+right+'" y1="'+axisTop+'" y2="'+axisTop+'"/>'
+    +ticks.map(value=>'<g><line class="g-group-axis" x1="'+x(value)+'" x2="'+x(value)+'" y1="'+axisTop+'" y2="'+(axisTop+4)+'"/>'
+      +'<text data-group-tick="'+x(value)+'" x="'+x(value)+'" y="'+(axisTop+18)+'" text-anchor="middle">'+chartNumber(value)+'</text></g>').join('')
+    +'<text class="g-group-axis-title" x="'+((left+right)/2)+'" y="'+(axisTop+38)+'" text-anchor="middle">'+esc(ML())+'</text><g class="g-group-axis-inspection" data-axis-y="'+(axisTop+18)+'"></g></svg>';
+  return '<h3 class="g-group-title" id="g-box-chart-heading" tabindex="-1">'+esc(chartTitle)+'</h3>'
+    +'<figure class="g-group-raincloud" data-group-width="'+trackWidth+'" style="--group-label-width:'+labelWidth+'px"><ul class="g-group-legend" aria-label="Chart key"><li>Where most results sit <svg class="g-group-key-cloud" viewBox="0 0 24 13" aria-hidden="true"><path d="M1 11C7 11 7 2 12 2S18 11 23 11Z"/></svg></li><li>Agent results <i class="g-group-key-dot" aria-hidden="true"></i></li>'
+    +'<li>Typical '+esc(shorthand)+' and middle half <svg class="g-group-key-middle" viewBox="0 0 20 13" aria-hidden="true"><path d="M1 10h18M10 2v10"/></svg></li>'
+    +(Number.isFinite(reference?.target)?'<li>Target <i class="g-group-key-target"></i></li>':'')
+    +(bounds&&hasBusinessBounds(reference)?'<li>Allowed range <i class="g-group-key-limits"></i></li>':'')+'</ul>'
+    +'<div class="g-group-rows" tabindex="-1" role="region" aria-label="Group distributions">'+rows.join('')+'</div>'
+    +'<div class="g-group-footer"><span></span>'+footer+'</div></figure>';
+}
+function groupReviewPeers(G,key){
+  const result=G.comparisons[G.dim];
+  if(result?.status!=="qualified")return {};
+  const related=[];
+  for(const pair of result.pairs){
+    if(!Number.isFinite(pair.p_adjusted)||(pair.first!==key&&pair.second!==key))continue;
+    const other=pair.first===key?pair.second:pair.first;
+    if(pair.status==="different")related.push([other,"different"]);
+    else if(G.letters.get(key)?.some(letter=>G.letters.get(other)?.includes(letter)))related.push([other,"shared"]);
+  }
+  return Object.fromEntries(related);
+}
+function groupRaincloudPalette(names){
+  const palette=new Map(), ordered=[...names].sort((a,b)=>a.localeCompare(b));
+  const hues=dailyEventPalette(ordered);
+  ordered.forEach(name=>{
+    const {cue,light,dark,chroma,offset}=hues.get(name);
+    palette.set(name,{cue,color:`oklch(from var(--aegean-700) calc(${light} * (1 - var(--daily-event-theme,0)) + ${dark} * var(--daily-event-theme,0)) ${chroma} calc(h + ${offset}))`});
+  });
+  return palette;
+}
+function groupPlotMark(kind,key,x,y,detail,mark,value,cue,index=0){
+  return '<g class="g-group-mark" tabindex="'+(index===0?0:-1)+'" role="button" aria-pressed="false" data-group-mark="'+kind+':'+index
+    +'" data-group-x="'+x+'" data-group-reading="'+chartNumber(value)+'" transform="translate('+x+' '+y+')"'+readingDetailAttributes(detail)+'>'+mark+'</g>';
+}
+function groupScaleRail(reference,bounds,x,left,right){
+  const target=reference?.target, direction=reference?.rule;
+  const low=bounds&&Number.isFinite(reference?.lower)?x(reference.lower):left;
+  const high=bounds&&Number.isFinite(reference?.upper)?x(reference.upper):right;
+  if(!reference||(!Number.isFinite(target)&&!bounds))return "";
+  const segment=(a,b,tone,role="inside",contour=null,paintStart=a,paintEnd=b)=>{
+    if(b<=a)return "";
+    const y=role==="outside"?13.5:10, height=role==="outside"?12:19;
+    const path=contour?groupRailSlice(contour,a,b):'M'+paintStart+' '+y+'H'+paintEnd+'v'+height+'H'+paintStart+'Z';
+    return '<path data-group-rail="'+role+'" data-rail-from="'+a+'" data-rail-to="'+b+'" d="'+path+'" fill="'+tone+'"/>';
+  };
+  const directional=Number.isFinite(target)&&['at_or_above','at_or_below'].includes(direction);
+  const depth=directional?Math.min(15,(high-low)/4):0;
+  const tailTone='color-mix(in srgb,var(--coral-700) 32%,var(--surface))';
+  const tails=segment(left,low,tailTone,"outside",null,left,low+depth)+segment(high,right,tailTone,"outside",null,high-depth,right);
+  if(bounds&&low===high)return tails+'<line class="g-group-reference limit" x1="'+low+'" x2="'+low+'" y1="8" y2="31" data-group-rail-exact="'+low+'"/>';
+  if(!directional){
+    return tails+segment(low,high,"var(--teal-600)");
+  }
+  const split=Math.max(low,Math.min(high,x(target)));
+  const favor=direction==="at_or_below", leftTone=favor?"--emerald-700":"--coral-700", rightTone=favor?"--coral-700":"--emerald-700";
+  const a=low+depth,b=high-depth;
+  const contour=[[low,19.5],[a,5],[a,10],[b,10],[b,5],[high,19.5],[b,34],[b,29],[a,29],[a,34]];
+  const palette=(a,b,tone,reverse,role)=>[0,1,2].map(i=>segment(a+(b-a)*i/3,a+(b-a)*(i+1)/3,
+    'color-mix(in srgb,var('+tone+') '+(reverse?[30,60,90]:[90,60,30])[i]+'%,var(--surface))',role,contour)).join('');
+  return tails+palette(low,split,leftTone,false,favor?"meets":"misses")+palette(split,high,rightTone,true,favor?"misses":"meets");
+}
+function groupRailSlice(points,low,high){
+  for(const [bound,keep] of [[low,x=>x>=low],[high,x=>x<=high]]){
+    const outline=[];
+    for(let i=0;i<points.length;i++){
+      const [x,y]=points[i], [previousX,previousY]=points.at(i-1);
+      if(keep(x)!==keep(previousX))outline.push([bound,previousY+(y-previousY)*(bound-previousX)/(x-previousX)]);
+      if(keep(x))outline.push([x,y]);
+    }
+    points=outline;
+  }
+  return 'M'+points.map(point=>point.join(' ')).join('L')+'Z';
 }
 function gBreakdowns(R,evidence=false){
-  var state=observedState(R),selection=boxSelection(R,state);
-  if(!selection)return '';
-  var {peer,selected,views,extra,labels,dim,groups,label,axis,format}=selection;
-  var eligible=groups.filter(g=>g.box).sort((a,b)=>b.count-a.count);
-  var ranks=gBoxMedianRanks(R,eligible,peer,format);
-  var extremes=[ranks.best.values().next().value,ranks.worst.values().next().value].filter(Boolean);
-  var visible=new Set([...new Set([...extremes,...eligible])].slice(0,10));
-  var boxes=eligible.filter(g=>visible.has(g));
-  var method='<p>Each agent contributes one '+esc(metricSentenceCase(label))+' value pooled over their eligible results in the group. Boxes show the middle half and median. Whiskers extend to the last observations within 1.5 box widths of either end, with values beyond those fences shown as dots.</p>';
-  if(views[dim]){
-    var coverage=groups.reduce((total,g)=>total+g.count,0);
-    var source=peer||extra.find(item=>item.id===selected);
-    method+='<p class="muted">'+esc(source.source)+' · '+n0(coverage)+' of '+n0(source.count)+' eligible observations have this grouping.'
-      +(Object.hasOwn(OBSERVED_DIMENSIONS,dim)?'':' Group assignments use the supplied roster (D06).')+'</p>';
-  }
-  var body=boxes.length?gBoxPlot(boxes,label,axis,format,peer?1:durationFactor(),ranks)
-    :'<p>'+(groups.some(g=>g.box_reason)?'No group has a plottable distribution. See the group values for details.':'No group has the four agents needed to draw a box plot.')+'</p>';
-  if(boxes.length)method+='<p class="muted">The chart shows '+n0(boxes.length)+' of '+n0(groups.length)+' groups. Boxes require at least four agents. Where space is limited, the chart includes the observed extremes, then fills by observation count.</p>';
-  var pairwise=peer?null:R.insights?.pairwise?.[dim];
-  if(boxes.length>=2&&pairwise)body+='<p>Comparison letters are unavailable. '+(pairwise.pairs.length
-    ?'The available pairwise gaps describe the observed results.':'Too few groups have enough eligible observations for a direct comparison.')
-    +' <button type="button" class="g-linkbtn" data-chapter="g-cld-evidence-'+esc(dim)+'">See pairwise coverage in Evidence</button></p>';
-  var values='<div class="scroll" tabindex="0" aria-label="Group values and counts"><table><thead><tr><th scope="col">'+esc(labels[dim])+'</th><th scope="col">Pooled '+esc(label)+'</th><th scope="col">'+(peer?"Eligible observations":gCountLabel())+'</th><th scope="col">Agents</th><th scope="col">Lower quartile</th><th scope="col">Median</th><th scope="col">Upper quartile</th><th scope="col">Whiskers</th><th scope="col">Beyond whiskers</th></tr></thead><tbody>'
-    +groups.map(function(g){var b=g.box;return '<tr><th scope="row">'+esc(g.key)+'</th><td>'+format(g.value)+'</td><td>'+n0(g.count)+'</td><td>'+n0(g.agent_count)+'</td>'
-      +(b?'<td>'+format(b.q1)+'</td><td>'+format(b.median)+'</td><td>'+format(b.q3)+'</td><td>'+format(b.lower)+' to '+format(b.upper)+'</td><td>'
-        +n0(b.outliers.length)+(b.outliers.length?'<span class="g-outlier-values"> · '+esc(b.outliers.map(format).join(', '))+'</span>':'')+'</td>':'<td colspan="5">'+esc(g.box_reason||"Fewer than four agents")+'</td>')+'</tr>';}).join("")+'</tbody></table></div>';
-  var scope=evidence?chartScopeTitle(R,'Box plots by '+labels[dim]):presentationScopeTitle(R,{agentGroup:label+' by '+labels[dim]});
-  if(evidence)return '<h3>Group performance evidence</h3>'+scope+method+values;
-  return '<section id="g-observed-comparison" class="g-chart-container-box g-observed-comparison" aria-labelledby="g-observed-comparison-title"><h3 id="g-observed-comparison-title">Group performance comparison</h3>'
-    +scope+'<div class="g-observed-filters">'+reportChartControls("box",state)+'</div>'
-    +gSlideResult(gBoxMedianCallouts(R,eligible,peer,format,ranks),state.boxView==="table"?values:body)
-    +'<button type="button" id="g-box-evidence-link" class="g-linkbtn" data-chapter="g-box-evidence">See group values in Evidence</button></section>';
+  const G=groupView(R);
+  if(evidence)return groupEvidence(R,G);
+  const distribution=G.view==="chart"||G.view==="table";
+  const canPlot=G.chartDimensions.includes(G.dim), chart=G.view==="chart"&&canPlot;
+  const controls=distribution?groupChoices("g-box-dimension","Group by",G.chartDimensions.map(key=>[key,GROUP_NAMES[key]]),G.dim)
+    +(G.view==="chart"&&G.availableLetters.length?groupChoices("g-box-letter","Comparison group",[["","All comparison groups"],...G.availableLetters.map(letter=>[letter,"Comparison group "+letter])],G.state.groupLetter||""):""):"";
+  const content=distribution?(canPlot?(chart?groupRaincloud(R,G):'<h3 class="g-group-title">'+esc(groupChartTitle(G))+'</h3>'+groupDetails(R,G)):'')
+    :groupMatrix(R,G,G.view==="assessment");
+  return '<section id="g-observed-comparison" class="g-group-panel" aria-label="Group performance comparison">'
+    +'<div class="g-observed-filters">'+reportChartControls("box",G.state,true,chart,chart&&hasBusinessBounds(G.reference),controls)+'</div>'
+    +gSlideResult(groupTakeaway(R,G),content)+'</section>';
 }
+function groupChangeChoice(select){
+  const R=xR(), G=groupView(R);
+  closeChartFilter();
+  const guide=document.querySelector(".g-guide.is-open");
+  if(guide)gSetGuide(guide,false);
+  clearGroupInspection(select.closest('.g-question-slide,.g-trend-focus')?.querySelector('.g-group-panel'));
+  G.state.groupPin=null;
+  if(select.id==="g-box-dimension"){
+    G.state.groupDimension=select.value;
+    G.state.groupLetter="";
+    G.state.groupScroll=null;
+    G.state.resetGroupScroll=true;
+  }else G.state.groupLetter=select.value;
+  refreshChartSelection("box",R);
+}
+function groupScrollPosition(card){
+  const pane=card?.querySelector('.g-group-rows');
+  if(!pane)return;
+  const state=observedState(xR()), row=[...pane.children].find(row=>row.offsetTop+row.offsetHeight>pane.scrollTop);
+  if(row)state.groupScroll={dimension:groupView(xR()).dim,key:row.dataset.groupRow,offset:pane.scrollTop-row.offsetTop};
+}
+function restoreGroupScroll(card){
+  let pane=card?.querySelector('.g-group-rows');
+  if(!pane?.clientWidth)return;
+  const R=xR(), G=groupView(R), state=G.state;
+  const width=pane.firstElementChild?.clientWidth-2;
+  const figure=pane.closest('.g-group-raincloud');
+  if(width&&width!==Number(figure.dataset.groupWidth)){
+    const focused=pane.contains(document.activeElement)?document.activeElement:null;
+    const active=focused?.closest('[data-group-mark]');
+    const rowKey=active?.closest('[data-group-row]').dataset.groupRow;
+    if(pane.contains(readingDetail?.sourceMark))closeReadingDetail();
+    const replacement=document.createElement('template');
+    replacement.innerHTML=groupRaincloud(R,G,width);
+    figure.replaceWith(replacement.content.querySelector('.g-group-raincloud'));
+    pane=card.querySelector('.g-group-rows');
+    if(focused===figure.querySelector('.g-group-rows'))pane.focus({preventScroll:true});
+    else if(active){
+      const row=[...pane.children].find(item=>item.dataset.groupRow===rowKey);
+      const mark=row?.querySelector('[data-group-mark="'+active.dataset.groupMark+'"]');
+      if(mark){
+        if(mark.dataset.groupMark.startsWith('dot:'))row.querySelector('[data-group-mark^="dot:"]').tabIndex=-1;
+        mark.tabIndex=0;
+        mark.focus({preventScroll:true});
+      }
+    }
+  }
+  const rows=[...pane.children];
+  const sixth=rows[Math.min(5,rows.length-1)];
+  if(sixth){
+    const chart=pane.closest('.g-group-raincloud');
+    const focus=card.closest('.g-modal-scroll-pane');
+    const dialog=focus?.closest('.g-trend-focus');
+    let available;
+    if(dialog){
+      const style=getComputedStyle(dialog);
+      const rect=dialog.getBoundingClientRect();
+      // Use the dialog's height limit and undo its opening animation's scale when measuring the controls.
+      const scale=rect.height/parseFloat(style.height);
+      const preceding=(pane.getBoundingClientRect().top-rect.top)/scale+focus.scrollTop+dialog.scrollTop;
+      const following=(chart.getBoundingClientRect().bottom-pane.getBoundingClientRect().bottom)/scale;
+      available=parseFloat(style.maxHeight)-preceding-following-parseFloat(style.paddingBottom)-parseFloat(style.borderBottomWidth);
+    }else{
+      const slide=card.closest('.g-question-slide');
+      gMeasureReportTopbar(slide.closest('#g-report-presentation'));
+      const zoom=pane.currentCSSZoom||1, bounds=pane.getBoundingClientRect();
+      const dock=parseFloat(getComputedStyle(slide).scrollMarginTop);
+      const preceding=(bounds.top-slide.getBoundingClientRect().top)/zoom;
+      const following=(chart.getBoundingClientRect().bottom-bounds.bottom)/zoom;
+      const bottomInset=parseFloat(getComputedStyle(slide.querySelector('.g-slide-content')).paddingBottom);
+      available=innerHeight/zoom-dock-preceding-following-bottomInset;
+    }
+    pane.style.maxHeight=Math.min(sixth.offsetTop+sixth.offsetHeight+4,Math.max(84,Math.floor(available)))+'px';
+  }
+  const saved=state.groupScroll, row=saved?.dimension===G.dim&&[...pane.children].find(item=>item.dataset.groupRow===saved.key);
+  if(row)pane.scrollTop=row.offsetTop+Math.min(saved.offset,row.offsetHeight-1);
+  pane.tabIndex=pane.scrollHeight>pane.clientHeight?0:-1;
+  groupPaintInspection(card,pane.groupPointerMark||pane.groupFocusMark);
+}
+function clearGroupInspection(card){
+  const pane=card?.querySelector('.g-group-rows');
+  if(!pane?.clientWidth||!xR())return false;
+  const state=observedState(xR());
+  if(!state.groupPin&&!pane.groupPointerMark&&!pane.groupFocusMark)return false;
+  state.groupPin=null;
+  pane.groupPointerMark=pane.groupFocusMark=null;
+  if(pane.contains(readingDetail?.sourceMark))closeReadingDetail();
+  groupPaintInspection(card);
+  return true;
+}
+function groupMarkAnchor(mark){return (mark.querySelector('.g-group-dot,.g-group-middle,strong')||mark).getBoundingClientRect();}
+function groupMarkVisible(mark,anchor=groupMarkAnchor(mark)){
+  const pane=mark.closest('.g-group-rows'), top=pane.getBoundingClientRect().top, center=(anchor.top+anchor.bottom)/2;
+  return center>=top&&center<top+pane.clientHeight;
+}
+function groupPaintInspection(card,hover=null){
+  const pane=card?.querySelector('.g-group-rows');
+  if(!pane)return;
+  const state=observedState(xR());
+  const pin=state.groupPin;
+  const pinned=pin&&[...pane.querySelectorAll('[data-group-mark]')].find(mark=>mark.dataset.groupMark===pin.mark&&mark.closest('[data-group-row]').dataset.groupRow===pin.row);
+  const mark=pinned||hover, activeRow=mark?.closest('[data-group-row]');
+  const visible=mark&&groupMarkVisible(mark);
+  pane.classList.toggle('g-group-pin-visible',Boolean(pinned&&visible));
+  const isCloud=mark?.matches('[data-group-cloud]')||(mark?.matches('.g-group-label')&&(pinned||mark!==pane.groupPointerMark));
+  const px=Number(mark?.dataset.groupX);
+  pane.classList.toggle('g-group-point-inspected',Boolean(visible&&Number.isFinite(px)));
+  const peers=visible&&isCloud?new Map(Object.entries(JSON.parse(activeRow.dataset.groupPeers))):null;
+  if(visible&&isCloud){
+    const names=[...pane.children].filter(row=>row!==activeRow&&groupMarkVisible(row.querySelector('.g-group-label')))
+      .map(row=>row.dataset.groupRow+' · '+({different:'Difference detected',shared:'No difference detected'}[peers.get(row.dataset.groupRow)]||'Comparison unavailable'));
+    const detail=[mark.dataset.groupBaseDetail,...names].join(' · ');
+    mark.setAttribute('aria-label',detail);
+    mark.dataset.readingDetail=detail;
+    if(readingDetail?.sourceMark===mark&&readingDetail.textContent!==detail){
+      readingDetail.textContent=detail;
+      fitReadingDetail(readingDetail);
+      positionGroupReading(readingDetail,readingDetail.readingEvent);
+    }
+  }
+  for(const row of pane.children){
+    row.classList.toggle('g-group-active',row===activeRow&&Boolean(visible));
+    const cloud=row.querySelector('[data-group-cloud]');
+    cloud.classList.toggle('g-group-active-mark',row===activeRow&&Boolean(visible)&&Boolean(isCloud));
+    if(cloud!==mark)restoreGroupReadingText(cloud);
+    if(peers&&row!==activeRow)row.dataset.groupPeer=peers.get(row.dataset.groupRow)||"untested";
+    else delete row.dataset.groupPeer;
+    row.querySelector('.g-group-projection')?.remove();
+    for(const point of row.querySelectorAll('[data-group-mark]')){
+      point.classList.toggle('g-group-active-mark',point===mark&&Boolean(visible));
+      point.setAttribute('aria-pressed',String(point===pinned));
+      if(point.dataset.groupBaseDetail&&(point!==mark||!visible||!isCloud))restoreGroupReadingText(point);
+    }
+  }
+  const axis=card.querySelector('.g-group-axis-inspection');
+  axis.replaceChildren();
+  const figure=pane.closest('.g-group-raincloud');
+  figure.querySelector('.g-group-cross-rows')?.remove();
+  card.querySelectorAll('[data-group-tick]').forEach(tick=>tick.classList.remove('g-group-reading-selected'));
+  card.querySelectorAll('[data-group-projected]').forEach(reference=>reference.removeAttribute('data-group-projected'));
+  if(visible&&Number.isFinite(px)){
+    const y=Number(axis.dataset.axisY), value=mark.dataset.groupReading, width=Math.max(42,value.length*8+10);
+    const svg=mark.ownerSVGElement, svgBox=svg.getBoundingClientRect(), paneBox=pane.getBoundingClientRect(), frame=figure.getBoundingClientRect();
+    const point=groupMarkAnchor(mark), start=Math.max(paneBox.top,point.top+point.height/2);
+    const line=document.createElement('span');
+    line.className='g-group-cross-rows';line.setAttribute('aria-hidden','true');
+    line.style.left=(svgBox.left-frame.left+svgBox.width*px/svg.viewBox.baseVal.width)+'px';
+    line.style.top=(start-frame.top)+'px';line.style.height=Math.max(0,paneBox.bottom-start)+'px';
+    figure.append(line);
+    axis.innerHTML='<line class="g-group-projection" x1="'+px+'" x2="'+px+'" y2="'+y+'"/><rect class="g-group-reading-tag" x="'+(px-width/2)+'" y="'+(y-14)
+      +'" width="'+width+'" height="19" rx="3"/><text x="'+px+'" y="'+y+'" text-anchor="middle">'+esc(value)+'</text>';
+    card.querySelectorAll('[data-group-tick]').forEach(tick=>tick.classList.toggle('g-group-reading-selected',Math.abs(Number(tick.dataset.groupTick)-px)<width/2+3+tick.getComputedTextLength()/2));
+    card.querySelectorAll('[data-group-reference-x]').forEach(reference=>reference.toggleAttribute('data-group-projected',Math.abs(Number(reference.dataset.groupReferenceX)-px)<=2));
+    const segments=[...axis.ownerSVGElement.querySelectorAll('[data-group-rail]')].filter(segment=>{
+      return px>=Number(segment.dataset.railFrom)-1e-8&&px<=Number(segment.dataset.railTo)+1e-8;
+    });
+    const exact=axis.ownerSVGElement.querySelector('[data-group-rail-exact]');
+    const onExact=exact&&Math.abs(Number(exact.dataset.groupRailExact)-px)<1e-8;
+    const highlight=!onExact&&(segments.find(segment=>segment.dataset.groupRail==='meets')||segments.find(segment=>segment.dataset.groupRail!=='outside')||segments[0]);
+    if(highlight){
+      const {groupRail,railFrom,railTo}=highlight.dataset;
+      const shape=groupRail==='outside'?'M'+railFrom+' 13.5H'+railTo+'v12H'+railFrom+'Z':highlight.getAttribute('d');
+      axis.insertAdjacentHTML('afterbegin','<clipPath id="g-group-selected-rail-clip"><path d="'+shape+'"/></clipPath>'
+        +'<path d="'+shape+'" clip-path="url(#g-group-selected-rail-clip)" class="g-group-rail-selected"/>');
+    }
+  }
+}
+function restoreGroupReadingText(mark){
+  const detail=mark.dataset.groupBaseDetail;
+  if(mark.dataset.readingDetail===detail)return;
+  mark.dataset.readingDetail=detail;
+  mark.setAttribute('aria-label',detail);
+}
+function groupPinMark(mark,event){
+  const card=mark.closest('.g-group-panel'), state=observedState(xR()), row=mark.closest('[data-group-row]').dataset.groupRow;
+  if(state.groupPin?.row===row&&state.groupPin.mark===mark.dataset.groupMark)return;
+  const wasPinned=Boolean(state.groupPin);
+  const pane=card.querySelector('.g-group-rows');
+  pane.groupPointerMark=wasPinned&&event.type!=='focusin'?mark:null;
+  pane.groupFocusMark=wasPinned&&event.type==='focusin'?mark:null;
+  state.groupPin=wasPinned?null:{row,mark:mark.dataset.groupMark};
+  closeReadingDetail();
+  groupPaintInspection(card,wasPinned?mark:null);
+  if(wasPinned)showReadingDetail(mark,event);
+}
+document.addEventListener('scroll',event=>{
+  const pane=event.target;
+  if(pane.matches?.('.g-group-rows')){
+    const card=pane.closest('.g-group-panel');
+    groupScrollPosition(card);
+    groupPaintInspection(card,pane.groupPointerMark||pane.groupFocusMark);
+  }
+  const tip=readingDetail, mark=tip?.sourceMark;
+  if(mark?.closest('.g-group-raincloud')&&pane.contains?.(mark))positionGroupReading(tip);
+},true);
+window.addEventListener('resize',()=>restoreGroupScroll(document.getElementById('g-observed-comparison')));
+for(const type of ["pointerover","pointerout","focusin","focusout"]){
+  document.addEventListener(type,event=>{
+    const mark=event.target.closest?.('[data-group-mark],[data-group-cloud]');
+    if(!mark||mark.contains(event.relatedTarget))return;
+    const state=observedState(xR());
+    if(state.groupPin){closeReadingDetail();return;}
+    const pane=mark.closest('.g-group-rows');
+    if(type==='pointerover'||type==='pointerout')pane.groupPointerMark=type==='pointerover'?mark:null;
+    else if(type==='focusin'){pane.groupFocusMark=mark;pane.groupPointerMark=null;}
+    else pane.groupFocusMark=null;
+    const current=pane.groupPointerMark||pane.groupFocusMark;
+    groupPaintInspection(mark.closest('.g-group-panel'),current);
+    if(type==='pointerout'&&current===pane.groupFocusMark&&current?.closest('.g-group-active'))showReadingDetail(current,{type:'focusin'});
+  });
+}
+document.addEventListener('keydown',event=>{
+  const mark=event.target.closest?.('[data-group-mark]');
+  if(!mark)return;
+  if(event.key==="Enter"||event.key===" "){
+    event.preventDefault();if(!event.repeat)groupPinMark(mark,{type:'focusin'});
+  }
+  if(mark.dataset.groupMark.startsWith("dot:")&&["ArrowLeft","ArrowRight"].includes(event.key)){
+    const dots=[...mark.parentNode.querySelectorAll('[data-group-mark^="dot:"]')];
+    const next=dots[dots.indexOf(mark)+(event.key==="ArrowLeft"?-1:1)];
+    if(next){mark.tabIndex=-1;next.tabIndex=0;next.focus();}
+    event.preventDefault();
+  }
+},true);
+document.addEventListener('click',event=>{
+  const cloud=event.target.closest?.('[data-group-cloud]');
+  const mark=cloud?.closest('[data-group-row]').querySelector('.g-group-label')||event.target.closest?.(event.detail?'[data-group-mark]:not(.g-group-label)':'[data-group-mark]');
+  if(mark){groupPinMark(mark,event.detail?event:{type:'focusin'});return;}
+  const card=document.getElementById('g-observed-comparison');
+  if(card&&xR()&&observedState(xR()).groupPin)clearGroupInspection(card);
+},true);
 const chartNumberFormat=new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
 function chartNumber(value,factor=durationFactor()){
   if(!Number.isFinite(value))return '—';
@@ -5177,107 +6072,61 @@ function chartRangeValue(value,spacing,factor=durationFactor()){
   var digits=Math.max(0,Math.min(12,1-Math.floor(Math.log10(spacing/factor))));
   return shown.toLocaleString('en-US',{maximumFractionDigits:digits});
 }
-function gBoxPlot(groups,label,axis,format,factor,ranks){
-  var lo=Infinity,hi=-Infinity;
-  for(var g of groups){
-    for(var value of [g.box.lower,g.box.upper,...g.box.outliers]){lo=Math.min(lo,value);hi=Math.max(hi,value);}
-  }
-  if(hi===lo){var pad=Math.abs(lo)*.01||1;lo-=pad;hi+=pad;}
-  if(!Number.isFinite(hi-lo))return '<p>These groups exceed the shared axis range. See their values in the table.</p>';
-  var step=(hi-lo)/4,ticks=Array.from({length:5},function(_,i){return lo+i*step;});
-  const tickLabel=chartTickFormatter(factor,step);
-  function x(v){return 4+592*((v-lo)/(hi-lo));}
-  function line(a,b,y1,y2,cls){return '<line x1="'+x(a)+'" x2="'+x(b)+'" y1="'+y1+'" y2="'+y2+'" class="'+cls+'"/>';}
-  var legend=[["box","Middle 50%"],["median","Median"],["whisker","Whiskers"]];
-  if(groups.some(function(g){return g.box.outliers.length;}))legend.push(["outlier","Beyond whiskers"]);
-  return chartLegend(legend)+'<div role="group" aria-label="'+esc(label+" distribution by group")+'">'+groups.map(function(g){
-    var b=g.box;
-    var rank=ranks.best.has(g)?'best':ranks.worst.has(g)?'worst':'';
-    return '<div class="g-box-row'+(rank?' g-box-'+rank:'')+'"><span>'+esc(g.key)+' <small>('+n0(g.agent_count)+' agents)</small>'
-      +(rank?'<small class="g-box-rank">'+(rank==='best'?'Best':'Worst')+' observed median</small>':'')+'</span><svg viewBox="0 0 600 30" preserveAspectRatio="none" aria-hidden="true" stroke="'+(rank?'currentColor':'var(--ink)')+'">'
-      +ticks.map(function(v){return line(v,v,0,30,"gc-grid");}).join("")
-      +line(b.lower,b.upper,15,15,"g-box-whisker")+line(b.lower,b.lower,9,21,"g-box-cap")+line(b.upper,b.upper,9,21,"g-box-cap")
-      +'<rect x="'+x(b.q1)+'" y="5" width="'+(x(b.q3)-x(b.q1))+'" height="20" fill="var(--accent-soft)"/>'
-      +line(b.median,b.median,5,25,"g-box-median")+b.outliers.map(function(v){return '<circle cx="'+x(v)+'" cy="15" r="3" fill="var(--ink)"><title>'+esc(format(v))+'</title></circle>';}).join("")+'</svg></div>';
-  }).join("")+'<div class="g-box-row"><span>'+esc(axis)+'</span><div class="g-box-ticks">'
-    +ticks.map(tick=>'<span style="left:'+(x(tick)/6)+'%">'+esc(tickLabel(tick))+'</span>').join("")+'</div></div></div>';
+
+function histogramType(state){return state.histogramType==='decile'?'decile':'quartile';}
+function histogramCohorts(R,state){
+  const direction=R.analysis_setup?.direction||R.metric?.direction;
+  const type=histogramType(state);
+  return ['lower_is_better','higher_is_better'].includes(direction)
+    ?R.insights.agent_histogram.views.filter(view=>view.key.startsWith(type+'-')):[];
 }
-function histogramView(H,state){return H.views.find(view=>view.key===state.histogram)||H.views[0];}
+function histogramView(R,state){
+  return histogramCohorts(R,state).find(view=>view.key===state.histogram)||R.insights.agent_histogram.views[0];
+}
 function histogramFilterFields(R,state){
-  var H=R.insights.agent_histogram;
-  return observedSelect("g-histogram-cohort","Agent cohort",H.views.map(view=>[view.key,view.label]),histogramView(H,state).key);
+  const type=histogramType(state),options=histogramCohorts(R,state).map(view=>[view.key,view.label]);
+  return observedSelect('g-histogram-type','Cohort type',[['quartile','Quartiles'],['decile','Deciles']],type)
+    +observedSelect('g-histogram-cohort','Cohort',[['overall','All agents'],...options],histogramView(R,state).key);
 }
 function histogramPreview(R,state){
-  var view=histogramView(R.insights.agent_histogram,state);
-  return {valid:true,text:view.label+' · '+n0(view.counts.reduce((total,count)=>total+count,0))+' agents'};
+  var view=histogramView(R,state);
+  const type=histogramType(state),hasCohorts=histogramCohorts(R,state).length>0;
+  return {valid:true,text:(view.key==='overall'?'All agents':view.label)+' · '+n0(view.counts.reduce((total,count)=>total+count,0))+' agents'
+    +(hasCohorts?'':' · No '+type+' cohort is available for these results.')};
 }
-function histogramPalette(R,low,high){
-  var direction=R.analysis_setup?.direction||R.metric?.direction;
-  var target=xHasTarget(R);
-  if(direction==='lower_is_better'||direction==='higher_is_better'){
-    var lower=direction==='lower_is_better';
-    var worst=lower?high:low,best=Number.isFinite(target)?target:lower?low:high;
-    return {
-      describe:Number.isFinite(target)?'Bars meeting the target are green. Other bars are shaded toward red at the least favorable observed value.'
-        :'No target applies. Bar color shows relative performance across observed values.',
-      score:(from,to,last)=>{
-        if(Number.isFinite(target)){
-          var containsBoundary=from<target&&target<to||(lower?from===target&&from<to:last&&from<to&&to===target);
-          if(containsBoundary)return null;
-          if(lower?to<=target:from>=target)return 1;
-        }
-        if(best===worst)return null;
-        return ((from/2+to/2)-worst)/(best-worst);
-      }
-    };
-  }
-  var assessment=R.target_assessment;
-  var band=assessment?.status==='published'&&assessment.overall?.classified?assessment.overall.specification:null;
-  if(direction!=='within_bounds'||!Number.isFinite(band?.lower)||!Number.isFinite(band?.upper))return null;
-  var distance=value=>Math.max(band.lower-value,value-band.upper,0);
-  var extreme=Math.max(distance(low),distance(high));
-  return {
-    describe:'Bars within the specification limits are green. Other bars are shaded toward red by distance from the limits.',
-    score:(from,to,last)=>{
-      if(from>=band.lower&&to<=band.upper)return 1;
-      if(from<band.lower&&(to>band.lower||last&&to===band.lower)||from<=band.upper&&to>band.upper)return null;
-      return extreme?1-distance(from/2+to/2)/extreme:null;
-    }
-  };
-}
+const AGENT_DISTRIBUTION_UNAVAILABLE='No eligible results could be linked to an agent in this analysis.';
 function gHistogram(R,evidence=false){
   var H=R.insights&&R.insights.agent_histogram;
-  if(!H)return '';
-  var state=observedState(R),overall=H.views[0],view=histogramView(H,state);
+  if(!H){
+    if(!R.report_panels?.includes("distribution"))return '';
+    return evidence?'<h3>Agent distribution evidence</h3>'+chartAppliedScope({},R)+'<p>'+esc(AGENT_DISTRIBUTION_UNAVAILABLE)+'</p>'
+      :gSlideTakeaway(AGENT_DISTRIBUTION_UNAVAILABLE);
+  }
+  var state=observedState(R),overall=H.views[0],view=histogramView(R,state);
   var cohort=view!==overall;
   var bins=view.counts.length,target=xHasTarget(R),low=H.edges[0],high=H.edges[bins];
-  var W=720,L=58,T=16,P=640,B=168;
-  var domainLow=low,domainHigh=high;
+  var W=720,L=58,T=20,P=640,B=168;
   var direction=R.analysis_setup?.direction||R.metric?.direction;
   var lowerBetter=direction==='lower_is_better',higherBetter=direction==='higher_is_better';
-  var palette=histogramPalette(R,low,high);
-  var legend=[["median","Overall agent median: "+chartNumber(H.median)+' '+durationUnitSymbol()]];
-  if(cohort)legend.push(["overall","All agents"]);
-  if(palette)legend.push(["hist-ramp",(cohort?view.label+": ":"")+"Less to more favorable"]);
-  legend.push(["hist-neutral",palette?"Reference bin or no color distinction":cohort?view.label:"All agents"]);
+  const assessment=R.target_assessment;
+  const applicableRange=assessment?.status==='published'&&assessment.overall?.classified?assessment.overall.specification:null;
+  const specification=showSpecifications(state,'histogram')?applicableRange:null;
+  const limits=[[applicableRange?.lower,'Lower limit'],[applicableRange?.upper,'Upper limit']].filter(([value])=>Number.isFinite(value));
+  const visibleLimits=specification?limits:[];
+  var type=histogramType(state),typeLabel=type==='decile'?'Decile':'Quartile';
+  var cuts=lowerBetter||higherBetter?[...new Set(H[type+'_cuts']||[])].filter(cut=>cut>low&&cut<high):[];
+  var legend=[["hist-actual",cohort?view.label:'All agents'],["median","Overall agent median: "+chartNumber(H.median)+' '+durationUnitSymbol()]];
+  if(cohort)legend.push(["hist-overall","All agents"]);
+  if(cuts.length)legend.push(["hist-cut",typeLabel+' cut lines']);
   if(target!==null)legend.push(["target","Target: "+chartNumber(target)+' '+durationUnitSymbol()]);
+  visibleLimits.forEach(([value,label])=>legend.push(['hist-limit',label+' '+fcValue(value)]));
   var peak=Math.max(...overall.counts),step=Math.max(1,Math.ceil(peak/5)),top=Math.max(step,step*Math.ceil(peak/step));
   var spacing=(high-low)/bins||1;
   function label(v){return esc(chartRangeValue(v,spacing));}
   function y(n){return B-(B-T)*n/top;}
-  function x(value){return domainLow===domainHigh?L+P/2:L+P*(value-domainLow)/(domainHigh-domainLow);}
-  var targetSide=target===null?'':target<domainLow?'below':target>domainHigh?'above':'';
-  var description=view.label+' agent counts by '+ml()+(targetSide?'. Target '+fcValue(target)+' lies '+targetSide+' the displayed range.':'');
-  var graph='<svg class="g-chart" viewBox="0 0 '+W+' 220" role="img" aria-label="'+esc(description)+'">';
-  if((lowerBetter||higherBetter)&&H.quartile_cuts.length===3&&low<high){
-    var q1=Math.min(...H.quartile_cuts),q3=Math.max(...H.quartile_cuts);
-    var zones=lowerBetter?[["best",low,q1],["worst",q3,high]]:[["best",q3,high],["worst",low,q1]];
-    zones.forEach(function([kind,from,to]){
-      if(from===to)return;
-      graph+='<rect class="g-hist-zone g-hist-zone-'+kind+'" x="'+x(from)+'" y="'+T+'" width="'+(x(to)-x(from))+'" height="'+(B-T)+'"/>';
-      legend.push([kind,(kind==='best'?"Quartile 1":"Quartile 4")+' reference: '+fcValue(from)+' to '+fcValue(to)]);
-    });
-  }
+  function x(value){return low===high?L+P/2:L+P*(value-low)/(high-low);}
+  var description=(cohort?view.label:'All agents')+' counts by '+ml();
+  var graph='<svg class="g-chart" viewBox="0 0 '+W+' 258" role="group" aria-label="'+esc(description)+'">';
   for(var n=0;n<=top;n+=step)graph+='<line class="gc-grid" x1="'+L+'" x2="'+(L+P)+'" y1="'+y(n)+'" y2="'+y(n)+'"/><text x="'+(L-8)+'" y="'+(y(n)+4)+'" text-anchor="end">'+n0(n)+'</text>';
   graph+='<text x="'+L+'" y="10">Agents</text>';
   var rows=overall.counts.map(function(count,i){
@@ -5286,43 +6135,71 @@ function gHistogram(R,evidence=false){
     var width=H.edges[i]===H.edges[i+1]?16:x(H.edges[i+1])-x(H.edges[i]);
     var left=H.edges[i]===H.edges[i+1]?x(H.edges[i])-width/2:x(H.edges[i]);
     var gap=Math.min(1,width/4);
-    var score=palette?.score(H.edges[i],H.edges[i+1],i===bins-1);
-    var fill=Number.isFinite(score)?' style="--histogram-fill:color-mix(in srgb,var(--emerald-700) '
-      +Math.min(100,Math.max(0,score*100))+'%,var(--coral-700))"':'';
     var exactLow=H.edges[i]/durationFactor(),exactHigh=H.edges[i+1]/durationFactor();
     var exact=exactLow===exactHigh?String(exactLow):exactLow+' to '+exactHigh+(i===bins-1?' (upper edge included)':' (upper edge excluded)');
-    function bar(n,classes,name,style){
-      return '<rect class="g-hist-bar'+classes+'"'+style+' x="'+(left+gap)+'" y="'+y(n)+'" width="'+(width-2*gap)+'" height="'+(B-y(n))+'"><title>'+esc(exact+' · '+name+' · '+n0(n)+' agents')+'</title></rect>';
-    }
-    graph+=bar(count,cohort?' g-hist-overall':'',overall.label,cohort?'':fill);
-    if(cohort)graph+=bar(view.counts[i],' g-hist-cohort',view.label,fill);
+    const selected=view.counts[i];
+    var detail=exact+' · '+durationUnitSymbol()+' · '+(cohort?view.label:'All agents')+' · '+n0(selected)+' agents';
+    if(cohort)detail+=' · All agents: '+n0(count);
+    graph+='<rect role="img" tabindex="0"'+readingDetailAttributes(detail)+' class="g-hist-bar'+(cohort?' g-hist-cohort':'')+'" x="'+(left+gap)+'" y="'+y(selected)+'" width="'+(width-2*gap)+'" height="'+(B-y(selected))+'"/>';
     return '<tr><th scope="row">'+(evidence?esc(exact):range)+'</th><td>'+n0(count)+'</td>'+(cohort?'<td>'+n0(view.counts[i])+'</td>':'')+'</tr>';
   }).join("");
+  if(cohort){
+    const start=low===high?x(low)-8:L,end=low===high?x(high)+8:L+P;
+    const outline=overall.counts.map((count,i)=>' V'+y(count)+' H'+(low===high?end:x(H.edges[i+1]))).join('');
+    graph+='<path class="g-hist-overall" aria-hidden="true" d="M'+start+' '+B+outline+' V'+B+'"/>';
+  }
   function reference(kind,value){
     return '<line class="g-hist-'+kind+'" x1="'+x(value)+'" x2="'+x(value)+'" y1="'+T+'" y2="'+B+'"/>';
   }
+  graph+=cuts.map(cut=>'<g data-hist-cut="'+cut+'"><title>'+esc(typeLabel+' cut '+fcValue(cut))+'</title>'+reference('cut',cut)+'</g>').join('');
   graph+=reference('median',H.median);
+  graph+=visibleLimits.filter(([value])=>value>=low&&value<=high).map(([value])=>reference('limit',value)).join('');
   if(target!==null){
-    if(target>=domainLow&&target<=domainHigh)graph+=reference('target',target);
+    if(target>=low&&target<=high)graph+=reference('target',target);
     else{
-      var side=target<domainLow?-1:1,edge=side<0?L:L+P,ay=T+8;
+      var side=target<low?-1:1,edge=side<0?L:L+P,ay=T+8;
       graph+='<g class="g-hist-target" aria-label="'+esc('Target '+fcValue(target)+' lies '+(side<0?'below':'above')+' the displayed range')+'"><title>'+esc('Target '+fcValue(target))+'</title>'
         +'<path class="g-hist-target-arrow" style="stroke-dasharray:none" d="M '+(edge-10*side)+' '+ay+' H '+(edge+8*side)
         +' m '+(-5*side)+' -5 l '+(5*side)+' 5 l '+(-5*side)+' 5"/></g>';
     }
   }
   var tickLabel=chartTickFormatter(durationFactor(),spacing);
-  var ticks=domainLow===domainHigh?[low]:H.edges.filter((_,i)=>i%2===0||i===bins);
+  var ticks=low===high?[low]:H.edges.filter((_,i)=>i%2===0||i===bins);
+  graph+='<path d="M'+L+' '+T+' V'+B+' H'+(L+P)+'" stroke="var(--slate-400)" fill="none"/>';
   ticks.forEach(function(v){
-    graph+='<text x="'+x(v)+'" y="'+(B+18)+'" text-anchor="middle">'+esc(tickLabel(v))+'</text>';
+    graph+='<path d="M'+x(v)+' '+B+' v4" stroke="var(--slate-400)"/><text x="'+x(v)+'" y="'+(B+18)+'" text-anchor="middle">'+esc(tickLabel(v))+'</text>';
   });
-  graph+='<text x="'+(L+P/2)+'" y="'+(B+40)+'" text-anchor="middle">'+esc(chartMetricAxis())+'</text></svg>';
+  const directionLabel=lowerBetter?'Lower values are favorable':higherBetter?'Higher values are favorable':'Metric scale';
+  const center=219, rule=assessment?.periods?.[0]?.target_rule||(lowerBetter?'at_or_below':'at_or_above');
+  const directional=Number.isFinite(target)&&['at_or_below','at_or_above'].includes(rule)&&(lowerBetter||higherBetter);
+  const clamp=value=>Math.min(high,Math.max(low,value));
+  const {start,end,inside,tails}=businessScaleBands({target:directional?target:null,rule,
+    lower:Number.isFinite(specification?.lower)?clamp(specification.lower):null,
+    upper:Number.isFinite(specification?.upper)?clamp(specification.upper):null},low,high);
+  const left=x(start),right=x(end),head=Math.min(15,(right-left)/2);
+  const vertices=scaleArrowVertices(left,right,head,head,center,9.5,14.5);
+  const paint=(points,fill)=>'<polygon fill="'+fill+'" points="'+points.map(([y,x])=>x+','+y).join(' ')+'"/>';
+  const tailPaths=tails.map(({from,to,color})=>'<path class="g-hist-scale-tail" d="M'+(x(from)-(from===end?head:0))+' '+center+' H'+(x(to)+(to===start?head:0))+'" stroke="'+color+'" stroke-width="12"/>').join('');
+  const exactLimit=visibleLimits.some(([value])=>value===start&&value===end)?'<path class="g-hist-limit" d="M'+left+' '+(center-10)+' v20"/>':'';
+  const relative=target===null&&!visibleLimits.length&&low<high&&(lowerBetter||higherBetter);
+  const segments=relative?(lowerBetter?[['emerald',90],['emerald',60],['emerald',30],['coral',30],['coral',60],['coral',90]]:
+    [['coral',90],['coral',60],['coral',30],['emerald',30],['emerald',60],['emerald',90]])
+    .map(([hue,weight],i)=>({from:i===0?low:low+(high-low)*i/6,to:i===5?high:low+(high-low)*(i+1)/6,color:dailyTargetScaleColor(hue,weight)})):inside;
+  if(relative)legend.push(['hist-relative','Relative scale across observed results','<i class="g-legend-mark g-legend-hist-relative'+(higherBetter?' is-higher':'')+'" aria-hidden="true"></i>']);
+  const outside=low!==high&&visibleLimits.length&&!segments.length&&!exactLimit;
+  const scale=low===high||outside?paint(scaleArrowVertices(L,L+P,15,15,center,9.5,14.5),outside?dailyTargetScaleColor('coral',30):'var(--slate-400)')
+    :tailPaths+(segments.length?segments.map(band=>paint(scaleBandPolygon(vertices,x(band.from),x(band.to),1),band.color)).join(''):exactLimit);
+  graph+='<text x="'+(L+P/2)+'" y="'+(B+35)+'" text-anchor="middle">'+esc(ML())+'</text>'
+    +'<g class="g-hist-scale" role="img" aria-label="'+directionLabel+'">'+scale+'</g>'
+    +(directionLabel==='Metric scale'?'':'<text x="'+(lowerBetter?L:L+P)+'" y="248" text-anchor="'+(lowerBetter?'start':'end')+'">'+directionLabel+'</text>')+'</svg>';
   var values='<div class="scroll" tabindex="0" aria-label="Histogram counts"><table><thead><tr><th scope="col">'+esc(ML()+' ('+durationUnitSymbol()+')')+'</th><th scope="col">All agents</th>'+(cohort?'<th scope="col">'+esc(view.label)+'</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div>';
   var selection={agentGroup:cohort?view.label:null};
   var scope=evidence?chartScopeTitle(R,'Agent histogram',selection):presentationScopeTitle(R,selection);
   if(evidence)return '<h3>Agent distribution evidence</h3>'+scope
-    +'<p>Each agent contributes one pooled '+esc(ml())+' value. Quartile and decile filters start with the strongest performers and require at least '+n0(H.cohort_floor)+' eligible observations per agent. Cohorts with fewer than two agents are omitted.</p>'
-    +'<p>A range includes its lower edge. The upper edge belongs to the next range, except that the final range includes its upper edge.</p>'+'<p>'+esc(palette?.describe||'Direction or a usable specification range is unavailable for interpreting the bar colors.')+'</p>'+values;
+    +'<p>Each agent contributes one pooled '+esc(ml())+' value.'
+    +(lowerBetter||higherBetter?' Quartile and decile filters start with the strongest performers and require at least '+n0(H.cohort_floor)+' eligible observations per agent. Cohorts with fewer than two agents are omitted.':'')+'</p>'
+    +(cuts.length?'<p>'+typeLabel+' cuts shown ('+esc(durationUnitSymbol())+') · '+cuts.map(cut=>esc(String(cut/durationFactor()))).join(', ')+'</p>':'')
+    +'<p>A range includes its lower edge. The upper edge belongs to the next range, except that the final range includes its upper edge.</p>'+values;
   var most=Math.max(...view.counts),topBins=view.counts.reduce((indices,count,index)=>{
     if(count===most)indices.push(index);
     return indices;
@@ -5333,17 +6210,29 @@ function gHistogram(R,evidence=false){
   var takeaway='In '+population+', '+n0(most)+' of '+n0(total)+' agents fell in each of the '+n0(topBins.length)+' most populated ranges.';
   var facts='<h4>Facts</h4><p>'+n0(total)+' eligible agents. '+(topBins.length>1?'Tied ranges: '+esc(leadingRanges.join(', ')+' '+durationUnitSymbol())+'.':'')+'</p>';
   if(low===high){
-    takeaway='All '+n0(total)+' agents in '+population+' recorded '+fcValue(low)+'.';
+    takeaway='All '+n0(total)+' agents'+(cohort?' in '+view.label:'')+' recorded '+fcValue(low)+'.';
   }else if(topBins.length===1){
     var topBin=topBins[0],lower=H.edges[topBin],upper=H.edges[topBin+1];
     var range=chartRangeValue(lower,spacing)+'–'+chartRangeValue(upper,spacing)+' '+durationUnitSymbol();
     takeaway='In '+population+', '+n0(most)+' of '+n0(total)+' agents fell in the most populated range, '+range+'.';
   }
-  return '<section id="g-observed-histogram" class="g-chart-container-box g-observed-comparison" aria-labelledby="g-observed-histogram-title"><h3 id="g-observed-histogram-title">Distribution of agent performance</h3>'
+  if(target!==null)facts+='<p>'+esc('The overall agent median was '+fcValue(H.median)+', against a target of '+fcValue(target)+'.')+'</p>';
+  if(limits.length){
+    const insideLimits=limits.every(([value,label])=>label==='Lower limit'?H.median>=value:H.median<=value);
+    facts+='<p>'+esc('The overall agent median of '+fcValue(H.median)+' was '+(insideLimits?'within':'outside')+' specification. '
+      +limits.map(([value,label])=>label+' '+fcValue(value)).join(' · ')+'.')+'</p>';
+  }
+  const populated=view.counts.flatMap((count,index)=>count>0?[index]:[]);
+  const tail=lowerBetter?populated.at(-1):higherBetter?populated[0]:undefined;
+  if(tail!==undefined&&!topBins.includes(tail)){
+    const range=chartRangeValue(H.edges[tail],spacing)+'–'+chartRangeValue(H.edges[tail+1],spacing)+' '+durationUnitSymbol();
+    facts+='<p>'+esc('At the less favorable end, '+n0(view.counts[tail])+' agents recorded '+range+'.')+'</p>'
+      +'<h4>Next Steps</h4><p>Check whether agents at the less favorable end handled a different mix of contacts from agents in the most populated ranges.</p>';
+  }
+  return '<section id="g-observed-histogram" class="g-chart-container-box g-observed-comparison" aria-labelledby="g-observed-histogram-title"><h3 id="g-observed-histogram-title">'+esc(ML()+' by agent')+'</h3>'
     +scope
-    +'<div class="g-observed-filters">'+reportChartControls("histogram",state)+'</div>'
-    +(palette?'<p class="muted">'+esc((lowerBetter?'Lower values are favorable. ':higherBetter?'Higher values are favorable. ':'')+palette.describe)+'</p>':'')
-    +gSlideResult(gSlideTakeaway(takeaway,facts,{labels:[population]}),state.histogramView==="table"?values:'<div class="g-histogram-legend">'+chartLegend(legend)+'</div>'+graph)
+    +'<div class="g-observed-filters">'+reportChartControls("histogram",state,true,false,state.histogramView!=="table"&&limits.length>0)+'</div>'
+    +gSlideResult(gSlideTakeaway(takeaway,facts,{labels:[population]}),state.histogramView==="table"?values:'<figure class="g-insights-plot-frame g-histogram-legend">'+chartLegend(legend)+graph+'</figure>')
     +'<button type="button" id="g-histogram-evidence-link" class="g-linkbtn" data-chapter="g-histogram-evidence">See histogram counts in Evidence</button></section>';
 }
 function redrawObservedChart(id,html){
@@ -5353,13 +6242,19 @@ function redrawObservedChart(id,html){
   var toolbar=(modal?.card===chart?modal.toolbar:null)||slide?.querySelector(".g-slide-toolbar");
   var active=document.activeElement;
   var focused=chart.contains(active)||toolbar?.contains(active)?active.id:null;
+  var toolbarGuide=modal?.card===chart&&modal.guide?.parentElement===toolbar?modal.guide:null;
+  if(id==="g-observed-comparison"){
+    const state=observedState(xR());
+    if(!state.resetGroupScroll)groupScrollPosition(chart);
+    delete state.resetGroupScroll;
+  }
   var collapsed=[...chart.querySelectorAll('details[id]:not([open])')].map(function(detail){return detail.id;});
   if(resetPointInspection(chart))closeReadingDetail();
   chart.outerHTML=html;
   var replacement=document.getElementById(id);
   if(toolbar&&replacement.querySelector('[data-observed-chart],[data-chart-view],[data-chart-expand]')){
     collectSlideControls(replacement,toolbar);
-    if(modal?.guide)toolbar.append(modal.guide);
+    if(toolbarGuide)toolbar.append(toolbarGuide);
   }
   if(modal?.card===chart){
     modal.card=replacement;
@@ -5368,7 +6263,7 @@ function redrawObservedChart(id,html){
     syncTakeawayEvidence(slide,replacement);
     retainFocusedTakeaway(modal);
   }else if(slide){
-    syncSlideSubtitle(slide);
+    syncSlideTitle(slide);
     syncTakeawayEvidence(slide);
   }
   collapsed.forEach(function(id){var detail=document.getElementById(id);if(detail)detail.open=false;});
@@ -5377,6 +6272,7 @@ function redrawObservedChart(id,html){
     const fallback=toolbar?.querySelector('[data-chart-view]')||toolbar?.querySelector('[data-chart-explore]');
     (previous&&!previous.disabled?previous:fallback)?.focus({preventScroll:true});
   }
+  if(id==="g-observed-comparison")restoreGroupScroll(replacement);
   gRefreshGuide();
   sizeChartTables();
 }
@@ -5389,7 +6285,7 @@ const dailyAhtPlotObserver=new ResizeObserver(entries=>{
 });
 let observedDailyAhtPlots=new Set();
 function sizeChartTables(){
-  document.querySelectorAll('.g-requirement-labels').forEach(placeRequirementLabels);
+  document.querySelectorAll('#g-requirements-panel .g-requirement-labels').forEach(placeRequirementLabels);
   for(const frame of document.querySelectorAll('.dt-comparison-frame')){
     if(!frame.offsetWidth)continue;
     const short=new Set();
@@ -5422,7 +6318,7 @@ function sizeChartTables(){
   var expanded=document.querySelector(".g-trend-focus .g-modal-scroll-pane");
   var root=document.getElementById("g-report-presentation");
   if(root&&!root.hidden||expanded){
-    for(var pane of document.querySelectorAll('#g-report-presentation .g-slide-content .scroll:not(.g-historical-table):has(>table), .g-trend-focus .g-daily-event-table')){
+    for(var pane of document.querySelectorAll('#g-report-presentation .g-slide-content .scroll:not(.g-historical-table):has(>table), .g-trend-focus :is(.g-daily-event-table,.g-relationship-values)')){
       var rows=pane.querySelector(':scope > table').tBodies[0]?.rows;
       if(!rows||rows.length<=7||!pane.getClientRects().length)continue;
       var last=rows[6].getBoundingClientRect(),bounds=pane.getBoundingClientRect(),zoom=pane.currentCSSZoom||1;
@@ -5500,21 +6396,20 @@ function gAgentHeatmap(R,evidence=false,complete=false){
       +esc(shaded?chartNumber(value,1):componentStat(value))+'<small>n = '+n0(cell.count)+'</small></td>';
   }).join('')+'</tr>').join('');}
   var scope=evidence?chartScopeTitle(R,'Heatmap by '+group.label):presentationScopeTitle(R,{agentGroup:group.label});
-  function table(items,label){return '<div class="scroll" tabindex="0" aria-label="'+label+'"><table class="g-hourly-grid g-agent-heatmap-grid"><caption>'+esc(group.label)+' results and eligible observation counts</caption>'
+  function table(items,label){return '<div class="scroll" tabindex="0" aria-label="'+label+'"><table class="g-agent-heatmap-grid'+(shaded?' g-hourly-grid':'')+'"><caption>'+esc(group.label)+' results and eligible observation counts</caption>'
     +'<thead><tr><th scope="col">'+esc(group.label)+'</th>'+header+'</tr></thead><tbody>'+tableRows(items)+'</tbody></table></div>';}
   if(complete)return table(group.rows,'Complete agent and group values');
-  var shown='<p>'+(evidence?esc(chartScopeText(R,'Report dates'))+'. ':'')+'Showing '+n0(rows.length?first+1:0)+'–'+n0(first+rows.length)+' of '+n0(group.rows.length)+'. A dash marks no eligible observations.</p>';
   var completeControl=evidence&&pages.length>1?'<details data-complete-agent-results><summary>Show all '+n0(group.rows.length)+' results for this grouping</summary></details>':'';
+  if(evidence)return '<h3>Agent and group Evidence</h3>'+scope
+    +'<p>Survey and audit component counts reflect the eligible records in each source. A dash marks no eligible observations.</p>'
+    +table(rows,'Agent and group values')+completeControl;
   var takeaway=gSlideTakeaway(group.label+' results include '+n0(group.rows.length)+' rows and '+n0(columns.length)+' measures.',
     shaded?gTakeawayMeaning('Stronger blue marks higher values within each measure. The scale stays the same across pages.'):'',{labels:[group.label]});
   return '<section id="g-agent-heatmap" class="g-chart-container-box" aria-labelledby="g-agent-heatmap-title"><h3 id="g-agent-heatmap-title">Performance by agent and group</h3>'
     +scope+'<div class="g-agent-heatmap-controls"><div class="g-observed-filters">'+reportChartControls("agents",state)
     +(pages.length>1?observedSelect('g-agent-heatmap-page','Page',pages,String(page)):'')+'</div>'
-    +'</div>'+shown
-    +(columns.some(column=>column.source==='D03'||column.source==='D04')?'<p class="muted">Survey and audit components pool eligible sampled records. Their counts reflect their own source file.</p>':'')
-    +(columns.length===1?'<p>No eligible '+(set==='peers'?'peer measures':'component values')+' were available for this report.</p>':'')
-    +gSlideResult(takeaway,(shaded?'<span class="g-agent-heatmap-key" aria-hidden="true"></span>':'')+table(rows,'Agent and group values'))
-    +completeControl+'</section>';
+    +'</div>'+gSlideResult(takeaway,shaded?'<figure class="g-insights-plot-frame"><span class="g-agent-heatmap-key" aria-hidden="true"></span>'
+      +table(rows,'Agent and group values')+'</figure>':table(rows,'Agent and group values'))+'</section>';
 }
 document.addEventListener("toggle",function(event){
   var details=event.target;
@@ -5536,15 +6431,18 @@ document.addEventListener("change",function(e){
   }
   else if(id==="g-agent-heatmap-page"){
     state.agentHeatmapPage=Number(t.value);
-    redrawObservedChart("g-agent-heatmap",gAgentHeatmap(R,true));
+    redrawObservedChart("g-agent-heatmap",gAgentHeatmap(R));
     updateChartEvidence("agents",R);
   }
   else if(id==="g-cohort-kind"){
     state.cohortKind=t.value;
     redrawObservedChart("g-cohorts-panel",insCohorts(R.insights,R));
   }
-  else if(id==="g-direct-gap-dimension"){
-    state.directGapDimension=t.value;
+  else if(id==="g-direct-gap-dimension"||id==="g-direct-gap-pair"){
+    if(id==="g-direct-gap-dimension"){
+      state.directGapDimension=t.value;
+      delete state.directGapPair;
+    }else state.directGapPair=t.value;
     redrawObservedChart("g-direct-gap-panel",directGapPanel(R));
   }
   else return;
@@ -5561,10 +6459,10 @@ function fcTrajectory(F){
   return 'The conditional projection '+shape+' from '+fcValue(first.value)+' in the week of '+first.start
     +' to '+fcValue(last.value)+' in the week of '+last.start+'.';
 }
-function fcChart(F){
+function fcChart(F,showLabels=true){
   var lastTarget=F.forecast.findLastIndex(week=>Number.isFinite(week.target));
   var target=F.forecast[lastTarget]?.target;
-  var hist=F.history.map(function(w){return {s:w.start,v:w.value};}),fut=F.forecast.map(function(w){return {s:w.start,v:w.value};}),all=hist.concat(fut),W=640,H=260,L=70,T=14,B=34,Rr=horizontalTargetGutter(target);
+  var hist=F.history.map(function(w){return {s:w.start,v:w.value};}),fut=F.forecast.map(function(w){return {s:w.start,v:w.value};}),all=hist.concat(fut),W=640,H=270,L=100,T=22,B=34,Rr=horizontalTargetGutter(showLabels?target:null);
   var vals=all.map(function(p){return p.v;}).filter(Number.isFinite).concat(F.forecast.map(week=>week.target).filter(Number.isFinite));
   var lo=Math.min.apply(null,vals),hi=Math.max.apply(null,vals),pad=(hi-lo||1)*0.08;lo-=pad;hi+=pad;
   if(!Number.isFinite(hi-lo)||hi<=lo)return '<p>The projection chart cannot display this value range. Use Projected weeks or Observed history to inspect the values.</p>';
@@ -5576,27 +6474,35 @@ function fcChart(F){
   var tgt=F.forecast.map((week,i)=>{
     if(!Number.isFinite(week.target))return '';
     var mark=x(hist.length+i),level=y(week.target);
-    return '<line class="gc-target" x1="'+(mark-step/2)+'" x2="'+Math.min(W-Rr,mark+step/2)+'" y1="'+level+'" y2="'+level+'"><title>'
-      +esc(week.start+' target '+fcValue(week.target))+'</title></line>';
+    return '<line role="img" tabindex="0"'+readingDetailAttributes(week.start+' · Target '+fcValue(week.target))
+      +' class="gc-target" x1="'+(mark-step/2)+'" x2="'+Math.min(W-Rr,mark+step/2)+'" y1="'+level+'" y2="'+level+'"/>';
   }).join('');
   var legend=[["observed","Observed weekly "+ml()],["projected","13-week conditional projection",
     tracePointKey('<i class="dt-dot g-projected-point-key"></i>','g-projected-trace-key')]];
   if(fcHasTarget(F))legend.push(["target","Applicable target"]);
-  return chartLegend(legend)+'<figure style="margin:0"><svg class="fc-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Weekly '+ml()+' with the 13-week conditional projection" style="width:100%;height:auto">'
+  const firstObserved=hist.findIndex(week=>Number.isFinite(week.v));
+  const observedPoints=hist.map((week,i)=>Number.isFinite(week.v)?'<circle role="img" fill="var(--aegean-500)" r="2.5" data-projection-observed'
+    +' tabindex="'+(i===firstObserved?'0':'-1')+'"'+readingDetailAttributes(week.s+' · Observed '+fcValue(week.v))
+    +' cx="'+x(i)+'" cy="'+y(week.v)+'"/>':'').join('');
+  const rail=scaleArrowVertices(T,H-B,15,15,39,9.5,14.5).map(point=>point.join(',')).join(' ');
+  return '<figure class="g-insights-plot-frame">'+chartLegend(legend)+'<svg class="fc-chart" viewBox="0 0 '+W+' '+H+'" role="group" aria-label="Weekly '+ml()+' with the 13-week conditional projection" style="width:100%;height:auto">'
    +'<rect x="'+split.toFixed(1)+'" y="'+T+'" width="'+(W-Rr-split).toFixed(1)+'" height="'+(H-B-T)+'" fill="var(--slate-200)" fill-opacity=".35"/>'
    +runValueGrid(lo,hi,y,L,W-Rr)+tgt+'<path class="g-run-axis" d="M'+L+' '+T+'V'+(H-B)+'H'+(W-Rr)+'"/>'
+   +'<polygon class="g-forecast-scale" fill="var(--slate-400)" points="'+rail+'"/>'
    +'<text class="g-run-tick" transform="translate(14 '+((H-B+T)/2)+') rotate(-90)" text-anchor="middle">'+esc(ML())+'</text>'
-   +(lastTarget>=0?horizontalTargetTag(target,Math.min(W-Rr,x(hist.length+lastTarget)+step/2),y(target),W-Rr):'')
-   +'<line x1="'+split.toFixed(1)+'" x2="'+split.toFixed(1)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="currentColor" opacity=".3"/>'
+   +(showLabels&&lastTarget>=0?horizontalTargetTag(target,Math.min(W-Rr,x(hist.length+lastTarget)+step/2),y(target),W-Rr):'')
+   +'<line class="g-forecast-boundary" x1="'+split.toFixed(1)+'" x2="'+split.toFixed(1)+'" y1="'+T+'" y2="'+(H-B)+'" stroke="currentColor" opacity=".3"/>'
    +'<polyline class="g-run-trace" points="'+line(hist,0)+'"/>'
+   +observedPoints
    +'<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="6 4" points="'+line(joined,hist.length-1)+'"/>'
    +'<text x="'+split+'" y="'+(T+10)+'" text-anchor="end" font-size="10">Observed · </text>'
    +'<text x="'+split+'" y="'+(T+10)+'" font-size="10">Projected</text>'
-   +[0,fut.length-1].map(i=>'<circle class="gc-pt" cx="'+x(hist.length+i)+'" cy="'+y(fut[i].v)+'" r="3"><title>'
-     +esc(fut[i].s+' · '+fcValue(fut[i].v))+'</title></circle>').join('')
-   +runDateTick(L,H-B,'Week of '+all[0].s,'start')+runDateTick(W-Rr,H-B,'Week of '+all[all.length-1].s,'end')+'</svg>'
-   +'<figcaption>'+esc('Projection starts '+fut[0].s+' at '+fcValue(fut[0].v)+' and ends '+fut.at(-1).s+' at '+fcValue(fut.at(-1).v)+'.')
-   +(Number.isFinite(F.target)?' '+esc('Applicable target '+fcValue(F.target)+'.'):'')+'</figcaption></figure>';
+   +[0,fut.length-1].map(i=>'<circle role="img" tabindex="0"'+readingDetailAttributes(fut[i].s+' · Projected '+fcValue(fut[i].v))
+     +' class="gc-pt" cx="'+x(hist.length+i)+'" cy="'+y(fut[i].v)+'" r="3"/>').join('')
+   +(showLabels?[0,fut.length-1].map(i=>{
+     const mark=x(hist.length+i),level=y(fut[i].v),end=i===fut.length-1;
+     return '<text class="g-forecast-endpoint" x="'+(mark+(end?-8:8))+'" y="'+Math.max(T+24,level-8)+'" text-anchor="'+(end?'end':'start')+'">'+esc(chartNumber(fut[i].v))+'</text>';
+   }).join(''):'')+runDateTick(L,H-B,'Week of '+all[0].s,'start')+runDateTick(W-Rr,H-B,'Week of '+all[all.length-1].s,'end')+'</svg></figure>';
 }
 function fcCallout(F){
   var assessed=F.forecast.filter(week=>typeof week.target_met==='boolean');
@@ -5630,10 +6536,12 @@ function projectionPanel(R){
   var takeaway=gSlideTakeaway(fcTrajectory(F),'<h4>Facts</h4>'
     +'<p id="g-forecast-target">'+esc(fcCallout(F))+'</p>'+(explanation?gTakeawayMeaning(explanation):'')
     +'<p>Typical error was '+esc(insDifferenceSize(F.model.mad))+' in one-week tests. The full 13-week path has no separate validation.</p>'
+    +projectionScaleSummary(F)+'<p>Prediction ranges and the chance of reaching the target are unavailable.</p>'
     +'<h4>Next step</h4><p>When the next complete week closes, compare its actual result with that week’s projection and any applicable target.</p>',{id:'g-forecast-first',labels:[F.model.label]});
-  var visual='<div class="g-observed-filters">'+reportChartControls("projection",state)+'</div><h4 id="g-forecast-trend" data-slide-content-title>Weekly '+ml()+' and the next 13 weeks</h4>'
-   +(mode==="chart"?fcChart(F)+projectionScaleSummary(F):forecastValuesTable(F,mode==="history"))
-   +'<p class="muted">Prediction ranges and the chance of reaching the target are unavailable.</p>';
+  var title={chart:'Weekly '+ml()+' and the next 13 weeks',forecast:'Projected weekly '+ml(),history:'Observed weekly '+ml()}[mode];
+  var visual='<div class="g-observed-filters">'+reportChartControls("projection",state,true,mode==='chart'&&fcHasTarget(F))+'</div>'
+   +'<h4 id="g-forecast-trend" data-slide-content-title>'+esc(title)+'</h4>'
+   +(mode==="chart"?fcChart(F,chartLabelsShown(state,'projection')):forecastValuesTable(F,mode==="history"));
   return '<section id="g-projection-panel" class="g-chart-container-box" aria-labelledby="g-forecast-trend">'+gSlideResult(takeaway,visual)
    +'<button type="button" class="g-linkbtn" data-chapter="g-evidence-projection">See how the forecast was built in Evidence</button></section>';
 }
@@ -5653,6 +6561,7 @@ function forecastValuesTable(F,history=false){
   var label=history?"Observed":"Projected";
   var requirements=!history&&fcHasTarget(F);
   var notes=!history&&F.forecast.some(w=>projectionScaleNote(w.value));
+  var exact=value=>relationshipReading(value/durationFactor(),21)+' '+durationUnitSymbol();
   function comparison(week){
     if(typeof week.target_met!=='boolean')return 'Unavailable';
     var verdict=week.target_met?'Meets target':'Misses target';
@@ -5663,14 +6572,14 @@ function forecastValuesTable(F,history=false){
   }
   return '<div class="scroll" tabindex="0" aria-label="'+label+' weekly values"><table><thead><tr><th scope="col">Week of</th><th scope="col" class="n">'+label+' ('+durationUnitSymbol()+')</th>'
     +(requirements?'<th scope="col">Applicable target</th><th scope="col">Projected comparison</th>':'')+(notes?'<th scope="col">Scale note</th>':'')+'</tr></thead><tbody>'
-    +(history?F.history:F.forecast).map(w=>'<tr><th scope="row">'+esc(w.start)+'</th><td class="n">'+fcValue(w.value)+'</td>'
-      +(requirements?'<td>'+(Number.isFinite(w.target)?fcValue(w.target):'—')+'</td><td>'+comparison(w)+'</td>':'')+(notes?'<td>'+esc(projectionScaleNote(w.value)||'—')+'</td>':'')+'</tr>').join('')+'</tbody></table></div>';
+    +(history?F.history:F.forecast).map(w=>'<tr><th scope="row">'+esc(w.start)+'</th><td class="n">'+esc(exact(w.value))+'</td>'
+      +(requirements?'<td>'+(Number.isFinite(w.target)?esc(exact(w.target)):'—')+'</td><td>'+comparison(w)+'</td>':'')+(notes?'<td>'+esc(projectionScaleNote(w.value)||'—')+'</td>':'')+'</tr>').join('')+'</tbody></table></div>';
 }
 function fcEvidence(R){
   var F=R&&R.forecast;if(!F)return '';
-  if(F.status!=='published')return '<h3>How the forecast was built</h3><p>'+esc(F.reason)+'</p>';
+  if(F.status!=='published')return '<h3>How the forecast was built</h3>'+chartAppliedScope({},R)+'<p>'+esc(F.reason)+'</p>';
   var m=F.model,b=F.benchmark,pct=function(x){return x===null||x===undefined?'':x.toFixed(1)+'%';};
-  return '<h3>How the forecast was built</h3>'+chartScopeTitle(R,'Conditional projection')+'<p>'+esc(fcTrajectory(F))+'</p><p>'+esc(fcCallout(F))+'</p><p class="muted">Weekly values use complete Monday to Sunday weeks inside the chosen dates ('+n0(F.history.length)+' weeks). Each method was scored on its one-step-ahead errors for '+n0(F.scored_origins)+' weeks it had not seen. Mean absolute deviation is the main measure. The other measures are shown for information. A method replaces carrying the last week forward only if its main error is more than '+Math.round(F.improvement_required*100)+'% lower.</p>'
+  return '<h3>How the forecast was built</h3>'+chartAppliedScope({},R)+'<p>'+esc(fcTrajectory(F))+'</p><p>'+esc(fcCallout(F))+'</p><p class="muted">Weekly values use complete Monday to Sunday weeks inside the chosen dates ('+n0(F.history.length)+' weeks). Each method was scored on its one-step-ahead errors for '+n0(F.scored_origins)+' weeks it had not seen. Mean absolute deviation is the main measure. The other measures are shown for information. A method replaces carrying the last week forward only if its main error is more than '+Math.round(F.improvement_required*100)+'% lower.</p>'
    +'<p class="muted">The 13-week forecast has no separate holdout check. The typical error in the target outlook comes from the one-week comparisons.</p>'
    +'<div class="scroll"><table><thead><tr><th>Method</th><th class="n">Mean absolute deviation</th><th class="n">Mean absolute percentage error</th><th class="n">Mean squared deviation</th></tr></thead><tbody>'
    +'<tr><td>'+esc(m.label)+' (used)</td><td class="n">'+fcValue(m.mad)+'</td><td class="n">'+pct(m.mape)+'</td><td class="n">'+m.msd.toFixed(1)+'</td></tr>'
@@ -5680,20 +6589,22 @@ function fcEvidence(R){
 var INS_DIMENSIONS={line_of_business:'Line of Business',contact_type:'Contact type',tenure_group:'Tenure group',training_wave:'Training wave',team_lead:'Team lead',manager:'Manager'};
 function insDifferenceSize(value){return durationNumber(Math.abs(value),false)+' '+(metricKind()==='percent'?'percentage points':durationUnitSymbol());}
 function insSignedGap(value){return (value>0?'+':value<0?'−':'')+insDifferenceSize(value);}
-function signedComparisonBars(rows,label){
+function signedComparisonBars(rows,label,inspect=false){
   if(!rows.length)return '';
   var bound=Math.max(...rows.map(row=>Math.abs(row.value)))||1;
   var displayedBound=chartNumber(bound);
   var unit=metricKind()==='percent'?'percentage points':durationUnitSymbol();
   return '<div class="g-signed-plot" role="group" aria-label="'+esc(label+' ('+unit+')')+'">'+rows.map(function(row){
     var offset=50*(row.value/bound);
-    return '<div class="g-signed-row"><div class="g-signed-label"><strong>'+esc(row.key)+'</strong>'
+    const focus=inspect?' tabindex="0"'+readingDetailAttributes(row.key+' · '+insSignedGap(row.value)):'';
+    return '<div class="g-signed-row"'+focus+'><div class="g-signed-label"><strong>'+esc(row.key)+'</strong>'
       +(row.status?'<small class="muted">'+esc(row.status)+'</small>':'')
       +'<span title="'+esc(insSignedGap(row.value))+'">'+esc(signedChartNumber(row.value))+'</span></div>'
       +'<div class="g-signed-track" aria-hidden="true"><i class="'+(row.value===0?'is-zero':row.unconfirmed?'is-unconfirmed':'')+'"'
       +' style="left:'+(50+Math.min(0,offset))+'%;width:'+Math.abs(offset)+'%"></i></div></div>';
   }).join('')+'<div class="g-signed-axis" aria-hidden="true"><span>−'+esc(displayedBound)+'</span><span>0.0'
-    +'</span><span>+'+esc(displayedBound)+'</span></div></div>';
+    +'</span><span>+'+esc(displayedBound)+'</span></div>'+(inspect?'<svg width="100%" height="29" viewBox="0 0 640 29" preserveAspectRatio="none" role="img" aria-label="Signed gap scale"><polygon fill="var(--slate-400)" points="'
+      +scaleArrowVertices(0,640,15,15,14.5,9.5,14.5).map(([y,x])=>x+','+y).join(' ')+'"/></svg>':'')+'</div>';
 }
 function factorSelection(R,state){
   var segments=R.insights?.segments||{};
@@ -5718,7 +6629,7 @@ function insSegments(R,evidence=false){
   var values='<div class="scroll" tabindex="0" aria-label="Adjusted group values"><table><thead><tr><th scope="col">Group</th><th scope="col" class="n">'+gCountLabel()+'</th><th scope="col" class="n">'+ML()+'</th><th scope="col" class="n">Adjusted difference from the rest</th><th scope="col">Result</th></tr></thead><tbody>'
     +rows.map(function(g){var verdict=Number.isFinite(g.gap)?"Descriptive only":"Unavailable";
       return '<tr><th scope="row">'+esc(g.key)+'</th><td class="n">'+n0(g.contacts)+'</td><td class="n">'+(g.value===null?'':fcValue(g.value))+'</td><td class="n">'+(g.gap===null?'':insSignedGap(g.gap))+'</td><td>'+verdict+'</td></tr>';}).join('')+'</tbody></table></div>';
-  if(evidence)return '<h3>Adjusted group comparison evidence</h3>'+scope+values;
+  if(evidence)return '<h3>Adjusted group comparison evidence</h3>'+chartAppliedScope({},R)+values;
   var cleared=rows.filter(g=>g.checks?.some(check=>check.check==="Gap large enough"&&check.outcome==="pass")).length;
   var priority=rows.filter(row=>Number.isFinite(row.gap)&&row.adverse
     &&['Enough contacts','Mix held constant','Enough agents','Gap large enough'].every(name=>
@@ -5726,9 +6637,10 @@ function insSegments(R,evidence=false){
   var takeaway=cleared?n0(cleared)+(cleared===1?' group cleared':' groups cleared')+' the descriptive 5% gap screen. Adjusted differences remain descriptive.'
     :gaps.length?'No group cleared all the coverage and descriptive size screens. Adjusted differences shown here describe the observed shared work.'
     :'No adjusted differences are available for this grouping.';
+  var chart=gaps.length?'<figure class="g-insights-plot-frame">'+signedComparisonBars(gaps,label+" adjusted differences from the rest",true)+'</figure>':'';
   return '<div id="g-factor-segments"><div class="g-observed-filters">'+reportChartControls("gaps",state)+'</div>'+scope
     +'<h4>'+esc(label)+'</h4>'+gSlideResult(gSlideTakeaway(takeaway,gNextSteps(priority.map(row=>row.key),
-      'Review the adjusted gap and eligible observation count for each group in Evidence.')),state.factorView==="table"?values:signedComparisonBars(gaps,label+" adjusted differences from the rest"))
+      'Review the adjusted gap and eligible observation count for each group in Evidence.')),state.factorView==="table"?values:chart)
     +'<button type="button" id="g-gaps-evidence-link" class="g-linkbtn" data-chapter="g-gaps-evidence">See adjusted group values in Evidence</button></div>';
 }
 function insPairwise(I,selected,evidence=false){
@@ -5739,8 +6651,8 @@ function insPairwise(I,selected,evidence=false){
   }
   var comparisons=Object.entries(I.pairwise).filter(([dim])=>!selected||dim===selected).map(function([dim,view]){
     var title='<section id="'+(evidence?'g-evidence-direct-pairs-':'g-direct-pairs-')+esc(dim)+'"><h4>'+esc(OBSERVED_DIMENSIONS[dim])+'</h4>';
-    if(!view.pairs.length)return title+'<p>At least two groups with '+n0(I.assumptions.min_contacts)+' eligible observations each are needed.</p></section>';
-    var note=view.shown_groups<view.groups?'<p class="muted">Showing '+n0(view.shown_groups)+' of '+n0(view.groups)+' groups. Groups below '+n0(I.assumptions.min_contacts)+' eligible observations are left out. If more than ten qualify, the ten with the most observations are shown.</p>':'';
+    if(!view.pairs.length)return evidence?title+'<p>At least two groups with '+n0(I.assumptions.min_contacts)+' eligible observations each are needed.</p></section>':'';
+    var note=evidence&&view.shown_groups<view.groups?'<p class="muted">Showing '+n0(view.shown_groups)+' of '+n0(view.groups)+' groups. Groups below '+n0(I.assumptions.min_contacts)+' eligible observations are left out. If more than ten qualify, the ten with the most observations are shown.</p>':'';
     return title+note+'<div class="scroll"><table><thead><tr><th scope="col">Pair</th><th scope="col">Observed gap</th><th scope="col">Gap at the same work mix</th><th scope="col">Shared work mix</th></tr></thead><tbody>'
       +view.pairs.map(function(pair){
         var coverage=pair.counts.map(function(count,i){return n0(pair.shared_counts[i])+' of '+n0(count);}).join(' · ');
@@ -5748,7 +6660,8 @@ function insPairwise(I,selected,evidence=false){
           +(pair.mix_gap===null?'Too little overlap':gapText(pair,pair.mix_gap))+'</td><td>'+coverage+'</td></tr>';
       }).join("")+'</tbody></table></div></section>';
   }).join("");
-  return '<details open class="g-values"'+(evidence?'':' id="g-factor-pairwise"')+'><summary>Compare two groups directly</summary>'
+  if(!evidence)return comparisons;
+  return '<details open class="g-values"><summary>Compare two groups directly</summary>'
     +'<p>Observed gaps use each group’s eligible results. Where both groups have at least 90% of their observations in categories they share, Athena also shows the gap at the pair’s combined work mix. For Lines of Business, the shared categories are contact drivers. For contact drivers, they are Lines of Business.</p>'
     +'<p class="muted">These are descriptive comparisons. Uncertainty intervals and statistical verdicts require a qualified pairwise method.</p>'+comparisons+'</details>';
 }
@@ -5758,14 +6671,24 @@ function directGapPanel(R){
   var state=observedState(R),selected=dims.includes(state.directGapDimension)?state.directGapDimension:dims[0];
   var pairs=R.insights.pairwise[selected].pairs;
   var lead=[...pairs].sort((a,b)=>Math.abs(b.observed_gap)-Math.abs(a.observed_gap))[0];
+  var picked=pairs[state.directGapPair]||lead;
   var answer=!lead?'At least two eligible groups are needed to compare this dimension.'
     :lead.observed_gap===0?'The displayed groups shared the same observed result.'
     :'The largest observed gap was '+insDifferenceSize(lead.observed_gap)+' between '+lead.first+' and '+lead.second+'.';
   var coverage=lead?'<h4>Facts</h4><p>'+esc(lead.mix_gap===null
     ?'The two groups shared too little work for an adjusted comparison.'
     :'The shared-work comparison gave a gap of '+insDifferenceSize(lead.mix_gap)+'.')+'</p>':'';
-  return '<div id="g-direct-gap-panel"><div class="g-observed-filters">'+observedSelect("g-direct-gap-dimension","Compare by",dims.map(dim=>[dim,OBSERVED_DIMENSIONS[dim]]),selected)+'</div>'
-    +gSlideResult(gSlideTakeaway(answer,coverage,{labels:[lead?.first,lead?.second]}),insPairwise(R.insights,selected))
+  var controls=observedSelect("g-direct-gap-dimension","Compare by",dims.map(dim=>[dim,OBSERVED_DIMENSIONS[dim]]),selected)
+    +(pairs.length>1?observedSelect("g-direct-gap-pair","Pair",pairs.map((pair,i)=>[String(i),pair.first+' and '+pair.second]),String(pairs.indexOf(picked))):'');
+  var chart='';
+  if(picked){
+    var caption=picked.first+' − '+picked.second;
+    var differences=[{key:"Observed gap",value:picked.observed_gap}];
+    if(Number.isFinite(picked.mix_gap))differences.push({key:"Gap at the same work mix",value:picked.mix_gap});
+    chart='<h4>'+esc(caption)+'</h4><figure class="g-insights-plot-frame">'+signedComparisonBars(differences,caption,true)+'</figure>';
+  }
+  return '<div id="g-direct-gap-panel"><div class="g-observed-filters">'+reportChartControls("directGaps",state,true,false,false,controls)+'</div>'
+    +gSlideResult(gSlideTakeaway(answer,coverage,{labels:[lead?.first,lead?.second]}),state.directGapView==="table"?insPairwise(R.insights,selected):chart)
     +'<button type="button" class="g-linkbtn" data-chapter="g-evidence-direct-pairs-'+esc(selected)+'">See this group comparison in Evidence</button></div>';
 }
 function cldEvidence(I,showFactors){
@@ -5774,36 +6697,73 @@ function cldEvidence(I,showFactors){
     var adjusted=view.pairs.filter(pair=>pair.mix_gap!==null).length;
     return '<section id="g-cld-evidence-'+esc(dimension)+'"><h4>'+esc(OBSERVED_DIMENSIONS[dimension])+' pairwise coverage</h4>'
       +'<p>The full pairwise table has '+n0(view.pairs.length)+' descriptive pairs across '+n0(view.shown_groups)+' of '+n0(view.groups)+' groups. '
-      +n0(adjusted)+' pairs have at least 90% shared work mix on both sides. Letters require direct pairwise inference that accounts for repeated agents, work-mix coverage and multiple comparisons.</p>'
+      +n0(adjusted)+' pairs have at least 90% shared work mix on both sides. The work-mix-adjusted gaps are descriptive.</p>'
       +'<button type="button" class="g-linkbtn" data-chapter="g-evidence-direct-pairs-'+esc(dimension)+'">See the direct gaps</button></section>';
   }).join('')+(showFactors?'':insPairwise(I,null,true));
 }
-function insCohortTable(c,title,kind,table=true){
+function cohortBandName(cohort,kind){
+  const label=cohort.label;
+  return kind+' '+cohort.position+(label==='best'||label==='worst'||kind==='Quartile'?' ('+label+')':'');
+}
+function insCohortTable(c,title,kind){
   if(!c)return '';
   if(c.blocked)return '<h3>'+title+'</h3><p>'+esc((c.blocked[0]||{}).reason||'Not available for this selection.')+'</p>';
-  function cohortName(q){return kind+' '+q.position+(q.label==='best'||q.label==='worst'||kind==='Quartile'?' ('+q.label+')':'');}
-  var bars=c.cohorts.filter(function(q){return Number.isFinite(q.value);}).map(function(q){return {key:cohortName(q),value:q.value};});
-  return '<h3>'+title+'</h3>'+(table?'<div class="scroll"><table><thead><tr><th>Group</th><th>Agents</th><th>'+gCountLabel()+'</th><th>'+ML()+'</th></tr></thead><tbody>'
-    +c.cohorts.map(function(q){return '<tr><th scope="row">'+esc(cohortName(q))+'</th><td>'+n0(q.n_agents)+'</td><td>'+n0(q.observations)+'</td><td>'+(q.value===null?'':fcValue(q.value))+'</td></tr>';}).join('')+'</tbody></table></div>'
-    :comparisonBars(bars,q=>chartNumber(q.value),chartNumber,chartMetricAxis()+" by "+title.toLowerCase(),true));
+  return '<h3>'+title+'</h3><div class="scroll"><table><thead><tr><th>Group</th><th>Agents</th><th>'+gCountLabel()+'</th><th>'+ML()+'</th></tr></thead><tbody>'
+    +c.cohorts.map(function(q){return '<tr><th scope="row">'+esc(cohortBandName(q,kind))+'</th><td>'+n0(q.n_agents)+'</td><td>'+n0(q.observations)+'</td><td>'+(q.value===null?'':fcValue(q.value))+'</td></tr>';}).join('')+'</tbody></table></div>';
+}
+function insCohortPlot(cohorts,title,kind){
+  const rows=cohorts.filter(cohort=>Number.isFinite(cohort.value));
+  if(!rows.length)return '';
+  const values=rows.map(cohort=>cohort.value),low=Math.min(...values),high=Math.max(...values);
+  const left=148,right=576,first=left+12,last=right-12,bottom=rows.length*26+8;
+  const x=value=>low===high?(first+last)/2:first+(last-first)*((value-low)/(high-low));
+  const step=(high-low)/4,tickLabel=chartTickFormatter(durationFactor(),step);
+  const ticks=step?Array.from({length:5},(_,index)=>index===4?high:low+step*index):[low];
+  const axis=ticks.map(value=>{
+    const at=x(value);
+    return '<line class="gc-grid" x1="'+at+'" x2="'+at+'" y1="6" y2="'+bottom+'"/>'
+      +runDateTick(at,bottom,tickLabel(value));
+  }).join('');
+  const marks=rows.map((cohort,index)=>{
+    const name=cohortBandName(cohort,kind),y=18+index*26;
+    return '<text x="'+(left-9)+'" y="'+(y+4)+'" text-anchor="end">'+esc(name)+'</text>'
+      +'<circle class="g-cohort-kpi-dot" fill="var(--aegean-700)" cx="'+x(cohort.value)+'" cy="'+y+'" r="5" role="img" tabindex="0"'
+      +readingDetailAttributes(name+' · '+fcValue(cohort.value)+' · '+n0(cohort.n_agents)+' agents')+'/>';
+  }).join('');
+  const rail=scaleArrowVertices(left,right,15,15,bottom+38,9.5,14.5).map(([y,x])=>x+','+y).join(' ');
+  return '<h3>'+title+'</h3><figure class="g-insights-plot-frame"><svg class="g-chart" viewBox="0 0 612 '+(bottom+70)
+    +'" role="group" aria-label="'+esc(chartMetricAxis()+' by '+title.toLowerCase())+'">'
+    +axis+'<path class="g-run-axis" d="M'+left+' '+bottom+' H'+right+'"/>'+marks
+    +'<polygon fill="var(--slate-400)" points="'+rail+'"/><text x="'+((left+right)/2)+'" y="'+(bottom+64)
+    +'" text-anchor="middle">'+esc(ML())+'</text></svg></figure>';
+}
+function cohortSelection(I,state){
+  var deciles=!!I.deciles&&(!I.cohorts||state.cohortKind==="deciles");
+  return {deciles,chosen:deciles?I.deciles:I.cohorts};
+}
+function cohortTakeaway(chosen){
+  if(!chosen||chosen.blocked)return chosen?.blocked?.[0]?.reason||'This cohort grouping is unavailable.';
+  var values=(chosen.cohorts||[]).filter(cohort=>Number.isFinite(cohort.value)),best=values[0],worst=values.at(-1);
+  return best&&best!==worst
+    ?'The highest-ranked '+n0(best.n_agents)+' agents recorded '+fcValue(best.value)+' versus '+fcValue(worst.value)
+      +' among the lowest-ranked '+n0(worst.n_agents)+'.'
+    :'The selected bands do not have two distinct pooled results to compare.';
 }
 function insCohorts(I,R,evidence=false){
   var c=I.cohorts,d=I.deciles;
   if(!c&&!d)return '';
   if(evidence)return reportCard('g-cohort-evidence-quartiles',insCohortTable(c,'Quartiles','Quartile'))
     +reportCard('g-cohort-evidence-deciles',insCohortTable(d,'Deciles','Decile'));
-  var state=observedState(R),deciles=!!d&&(!c||state.cohortKind==="deciles"),chosen=deciles?d:c;
-  var values=(chosen.cohorts||[]).filter(cohort=>Number.isFinite(cohort.value)),best=values[0],worst=values.at(-1);
-  var comparison=best&&best!==worst
-    ?'The highest-ranked '+n0(best.n_agents)+' agents recorded '+fcValue(best.value)+' versus '+fcValue(worst.value)
-      +' among the lowest-ranked '+n0(worst.n_agents)+'.'
-    :'The selected bands do not have two distinct pooled results to compare.';
-  return '<section id="g-cohorts-panel" class="g-chart-container-box"><div class="g-observed-filters">'+reportChartControls("cohorts",state)
-    +(c&&d?observedSelect("g-cohort-kind","Cohort bands",[["quartiles","Quartiles"],["deciles","Deciles"]],deciles?"deciles":"quartiles"):'')+'</div>'
-    +gSlideResult(gSlideTakeaway(chosen.blocked?(chosen.blocked[0]?.reason||'This cohort grouping is unavailable.'):comparison,
-      (chosen.blocked?'':'<h4>Facts</h4><p>'+n0(chosen.n_ranked)+' agents met the minimum of '+n0(chosen.floor)+' eligible observations per agent. Exact ties stay in the same band.</p>')
-      +'<button type="button" class="g-linkbtn" data-chapter="g-cohort-evidence-'+(deciles?'deciles':'quartiles')+'">See these cohort results in Evidence</button>'),
-      insCohortTable(chosen,deciles?'Deciles':'Quartiles',deciles?'Decile':'Quartile',state.cohortView==="table"))+'</section>';
+  var state=observedState(R),{deciles,chosen}=cohortSelection(I,state);
+  var title=deciles?'Deciles':'Quartiles',kind=deciles?'Decile':'Quartile';
+  var takeaway=gSlideTakeaway(cohortTakeaway(chosen),chosen.blocked?'':'<h4>Facts</h4><p>'+n0(chosen.n_ranked)
+    +' agents met the minimum of '+n0(chosen.floor)+' eligible observations per agent. Exact ties stay in the same band.</p>');
+  var hasCohortView=(c&&!c.blocked)||(d&&!d.blocked);
+  var availability=hasCohortView&&chosen.blocked?'<p class="g-cohort-availability" role="status">'+esc(cohortTakeaway(chosen))+'</p>':'';
+  var visual=chosen.blocked?'':state.cohortView==="table"?insCohortTable(chosen,title,kind):insCohortPlot(chosen.cohorts,title,kind);
+  return '<section id="g-cohorts-panel" class="g-chart-container-box"><div class="g-observed-filters">'+(visual?reportChartControls("cohorts",state):'')
+    +(c&&d&&hasCohortView?observedSelect("g-cohort-kind","Cohort bands",[["quartiles","Quartiles"],["deciles","Deciles"]],deciles?"deciles":"quartiles"):'')+'</div>'
+    +availability+(visual?gSlideResult(takeaway,visual):takeaway)+'</section>';
 }
 function matchEvidence(R){var d=R&&R.match_disclosure;if(!d||!d.length)return '';
   return '<h3>How surveys and audits match the main file</h3><p class="muted">A survey or audit may name an interaction that is not in the main file, and many contacts have neither. Rows are kept either way. What matters is that the dates overlap the analysis period.</p>'
@@ -5821,6 +6781,34 @@ function insEvidence(I){
   return '<h3>How group differences were calculated</h3><p class="muted">Athena compares the group with all remaining eligible observations, including observations without a group label. It weights both sides by the remaining observations in the categories shared by both sides. The coverage columns show what share of each side’s observations falls in those categories. The checks describe coverage, size and how large the gap is. The adjusted difference is descriptive because it requires its own qualified confirmation test.</p>'
    +'<div class="scroll"><table><thead><tr><th>Dimension</th><th>Group</th><th class="n">Group observations</th><th class="n">Agents in group</th><th class="n">Agents in the rest</th><th class="n">Group coverage</th><th class="n">Rest coverage</th><th class="n">Adjusted difference</th><th>Checks</th><th>Result</th></tr></thead><tbody>'+seg+'</tbody></table></div>'+co+rm;}
 
+function mixWaterfall(m,rows){
+  const first=m.value_baseline,last=m.value_evaluated,middle=first+m.rate_effect;
+  const steps=[['First half',first,first],['Within each line',first,middle],['Work share',middle,middle+m.mix_effect],['Second half',last,last]];
+  const values=[first,middle,last],lo=Math.min(...values),hi=Math.max(...values);
+  const padding=(hi-lo)*.08||Math.max(Math.abs(lo)*.01,.1);
+  const min=lo-padding,max=hi+padding,left=150,right=602,bottom=160;
+  const x=value=>left+(right-left)*(value-min)/(max-min);
+  const ticks=Array.from({length:5},(_,i)=>min+(max-min)*i/4).map(value=>{
+    const at=x(value);
+    return '<path d="M'+at+' 5 V'+bottom+'" stroke="var(--line)"/><path d="M'+at+' '+bottom+' v4" stroke="var(--slate-400)"/>'
+      +'<text x="'+at+'" y="181" text-anchor="middle">'+esc(chartRangeValue(value,(max-min)/4))+'</text>';
+  }).join('');
+  const marks=steps.map(([key,from,to],index)=>{
+    const y=23+index*38,source=rows[index-1],end=index===0||index===3;
+    const detail=end?key+' · '+fcValue(to):source.key+' · '+insSignedGap(source.value)+' · '+fcValue(from)+' to '+fcValue(to);
+    const connector=index<3?'<path d="M'+x(to)+' '+y+' v38" stroke="var(--slate-400)" stroke-dasharray="4 3"/>':'';
+    const bar=end||from===to?'<circle cx="'+x(to)+'" cy="'+y+'" r="5" fill="var(--aegean-500)"/>'
+      :'<path d="M'+x(from)+' '+y+' H'+x(to)+'" stroke="var(--aegean-500)" stroke-width="12" stroke-linecap="round"/>';
+    const reading=end?chartNumber(to):signedChartNumber(source.value);
+    return connector+'<g class="g-mix-waterfall-reading" role="img" tabindex="0" data-endpoint="'+to+'"'+readingDetailAttributes(detail)+'>'
+      +'<text x="138" y="'+(y+4)+'" text-anchor="end">'+key+'</text>'+bar
+      +'<text x="690" y="'+(y+4)+'" text-anchor="end">'+esc(reading)+'</text></g>';
+  }).join('');
+  const rail=scaleArrowVertices(left,right,15,15,208,9.5,14.5).map(([y,x])=>x+','+y).join(' ');
+  return '<figure class="g-insights-plot-frame"><svg viewBox="0 0 706 247" role="group" aria-label="Work mix Waterfall">'
+    +ticks+'<path d="M'+left+' '+bottom+' H'+right+'" stroke="var(--slate-400)"/>'+marks+'<polygon fill="var(--slate-400)" points="'+rail+'"/>'
+    +'<text x="'+((left+right)/2)+'" y="242" text-anchor="middle">'+esc(ML())+'</text></svg></figure>';
+}
 function insMix(I,R,evidence=false){
   var m=I.mix;if(!m)return '';
   var title='<h3>What contributed to the change in '+esc(ml())+'</h3>';
@@ -5836,23 +6824,31 @@ function insMix(I,R,evidence=false){
   var overall=m.change===0?'stayed the same':(m.change<0?'fell by ':'rose by ')+amount(m.change);
   var volume=gCountLabel(R).toLowerCase();
   var comparison=m.baseline_dates&&m.evaluated_dates
-    ?m.baseline_dates.join(' to ')+' ('+fcValue(m.value_baseline)+', '+n0(m.contacts.baseline)+' '+volume+') and '
-      +m.evaluated_dates.join(' to ')+' ('+fcValue(m.value_evaluated)+', '+n0(m.contacts.evaluated)+' '+volume+').':'';
+    ?'First half From '+m.baseline_dates[0]+' Until '+m.baseline_dates[1]+' ('+fcValue(m.value_baseline)+', '+n0(m.contacts.baseline)+' '+volume+'). '
+      +'Second half From '+m.evaluated_dates[0]+' Until '+m.evaluated_dates[1]+' ('+fcValue(m.value_evaluated)+', '+n0(m.contacts.evaluated)+' '+volume+').':'';
   var endpoints=Number.isFinite(m.value_baseline)&&Number.isFinite(m.value_evaluated)
     ?'<ul class="g-mix-endpoints" aria-label="Observed performance and change">'
-      +[['First half',m.value_baseline],['Second half',m.value_evaluated],['Overall change',m.change]].map(([label,value],i)=>
-        '<li><span>'+label+'</span><strong>'+esc(i===2?insSignedGap(value):fcValue(value))+'</strong></li>').join('')+'</ul>':'';
+      +[['First half',m.value_baseline,m.baseline_dates],['Second half',m.value_evaluated,m.evaluated_dates],['Overall change',m.change]].map(([label,value,dates],i)=>
+        '<li><span>'+label+'</span><strong>'+esc(i===2?insSignedGap(value):fcValue(value))+'</strong>'
+        +(dates?'<span>'+esc(dates.join(' to '))+'</span>':'')+'</li>').join('')+'</ul>':'';
   var rate=Math.abs(m.rate_effect),mix=Math.abs(m.mix_effect);
   var contribution=rate===mix?(rate===0?'Neither component contributed to a change.':'The two contributions were equal in size.')
     :rate>mix?'Changes within Lines of Business made the larger contribution.':'The shift in work share across Lines of Business made the larger contribution.';
   var state=observedState(R),rows=[{key:"Performance within Lines of Business",value:m.rate_effect},{key:"Share of "+volume+" by Line of Business",value:m.mix_effect}];
-  var table='<div class="scroll"><table><thead><tr><th>Contribution</th><th>Change</th></tr></thead><tbody>'
-    +rows.concat({key:"Overall change",value:m.change}).map(row=>'<tr><th scope="row">'+esc(row.key)+'</th><td>'+esc(insSignedGap(row.value))+'</td></tr>').join('')+'</tbody></table></div>';
-  if(evidence)return title+(comparison?'<p>'+esc(comparison)+'</p>':'')+table+'<p>The breakdown compares changes in each line’s performance and changes in its share of eligible volume. The contributions add up to the overall change.</p>';
+  const factor=durationFactor(), changeUnit=metricKind()==='percent'?'percentage points':durationUnitSymbol();
+  const table='<div class="scroll" tabindex="0" aria-label="Work mix periods and contributions"><table><thead><tr><th>Reading</th><th>Period</th><th>Value</th></tr></thead><tbody>'
+    +[['First half average',m.value_baseline,m.baseline_dates],...rows.map(row=>[row.key,row.value]),
+      ['Second half average',m.value_evaluated,m.evaluated_dates],['Overall change',m.change]].map(([label,value,dates])=>{
+        const formatted=(dates||value<=0?'':'+')+relationshipReading(value/factor,21)+' '+(dates?durationUnitSymbol():changeUnit);
+        return '<tr><th scope="row">'+esc(label)+'</th><td>'+esc(dates?.join(' to ')||'—')+'</td><td>'+esc(formatted)+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+  if(evidence)return title+chartAppliedScope({},R)+(comparison?'<p>'+esc(comparison)+'</p>':'')+table+'<p>The breakdown compares changes in each line’s performance and changes in its share of eligible volume. The contributions add up to the overall change.</p>';
   return '<section id="g-work-mix" class="g-chart-container-box"><div class="g-observed-filters">'+reportChartControls("mix",state)+'</div>'
     +gSlideResult(gSlideTakeaway(ML()+' '+overall+' between the first and second halves of the observed dates. '+contribution,
-      '<h4>Facts</h4>'+(comparison?'<p>'+esc(comparison)+'</p>':'')+'<ul>'+rows.map(row=>'<li>'+esc(row.key+' '+movement(row.value)+'.')+'</li>').join('')+'</ul>',{labels:rows.map(row=>row.key)}),
-      title+endpoints+(state.mixView==="table"?table:signedComparisonBars(rows,"Contributions to the overall change")))+'</section>';
+      '<h4>Facts</h4><ul>'+rows.map(row=>'<li>'+esc(row.key+' '+movement(row.value)+'.')+'</li>').join('')+'</ul>'
+      +(comparison?'<p>'+esc(comparison)+'</p>':''),{labels:rows.map(row=>row.key)}),
+      title+endpoints+(state.mixView==="table"?table:state.mixView==="waterfall"?mixWaterfall(m,rows):
+        '<div class="g-mix-signed">'+signedComparisonBars(rows,"Contributions to the overall change",true)+'</div>'))+'</section>';
 }
 function insConstraints(I,R,evidence=false){var c=I.constraints;if(!c||!c.pools.length)return '';
   var rows=c.pools.filter(function(p){return p.share>0;});if(!rows.length)return '';
@@ -5886,31 +6882,36 @@ function paretoChart(rows,label,axisLabel,highlightLabel){
   function x(share){return share*width;}
   function y(i){return rowHeight*(i+.5);}
   function pct(share){return n1(share*100)+'%';}
+  const detail=row=>row.key+' · '+pct(row.share)+' share · '+pct(row.cumulative)+' cumulative';
   var grid=ticks.map(function(share){
     return '<line x1="'+x(share)+'" x2="'+x(share)+'" y1="0" y2="'+height+'" vector-effect="non-scaling-stroke" stroke="var('+(share===.8?'--accent':'--line')+')"'+(share===.8?' stroke-dasharray="5 4"':'')+'/>';
   }).join('');
   var bars=rows.map(function(row,i){
-    return '<rect x="0" y="'+(y(i)-barHeight/2)+'" width="'+x(row.share)+'" height="'+barHeight+'" fill="var('+(row.vital_few?'--accent':'--bar')+')"'+(row.vital_few?'':' opacity=".45"')+'>'
-      +'<title>'+esc(row.key)+' · '+pct(row.share)+' share · '+pct(row.cumulative)+' cumulative</title></rect>';
+    return '<rect'+readingDetailAttributes(detail(row))+' x="0" y="'+(y(i)-barHeight/2)+'" width="'+x(row.share)+'" height="'+barHeight+'" fill="var('+(row.vital_few?'--accent':'--bar')+')"'+(row.vital_few?'':' opacity=".45"')+'/>';
   }).join('');
   var line=rows.map(function(row,i){return x(row.cumulative)+','+y(i);}).join(' ');
   var labels=rows.map(function(row){
     var name=esc(row.key);
-    return '<div class="g-pareto-label" tabindex="0"><span class="g-pareto-label-text">'+name+'</span><span class="g-pareto-full" aria-hidden="true">'+name+'</span></div>';
+    return '<div class="g-pareto-label" tabindex="0"'+readingDetailAttributes(detail(row))+'><span class="g-pareto-label-text">'+name+'</span></div>';
   }).join('');
   var legend=[];
   if(rows.some(function(row){return row.vital_few;}))legend.push(["highlight",highlightLabel]);
   if(rows.some(function(row){return !row.vital_few;}))legend.push(["rest",legend.length?"Other categories":"Category share"]);
   if(rows.length>1)legend.push(["cumulative","Cumulative share"]);
   legend.push(["threshold","80% cutoff"]);
-  return '<div role="group" aria-label="'+esc(label)+'">'+chartLegend(legend)+'<div class="scroll" tabindex="0" aria-label="'+esc(label)+'"><div class="g-pareto" style="--pareto-row:'+rowHeight+'px"><div>'+labels+'</div><div>'
+  return '<div class="g-pareto-frame" role="group" aria-label="'+esc(label)+'">'+chartLegend(legend)+'<div class="scroll" tabindex="0" aria-label="'+esc(label)+'"><div class="g-pareto" style="--pareto-row:'+rowHeight+'px"><div>'+labels+'</div><div>'
     +'<svg viewBox="0 0 '+width+' '+height+'" height="'+height+'" preserveAspectRatio="none" role="img" aria-label="'+esc(label)+' in descending order">'
     +grid+bars+(rows.length>1?'<polyline fill="none" stroke="var(--ink)" stroke-width="2" vector-effect="non-scaling-stroke" points="'+line+'"/>':'')+'</svg>'
     +'<div class="g-pareto-axis">'+ticks.map(tick=>'<span>'+chartNumber(tick*100,1)+'</span>').join("")+'</div>'
+    +'<svg viewBox="0 0 640 29" height="29" preserveAspectRatio="none" aria-hidden="true"><polygon fill="var(--slate-400)" points="'
+    +scaleArrowVertices(0,640,15,15,14.5,9.5,14.5).map(([y,x])=>x+','+y).join(' ')+'"/></svg>'
     +'<p class="g-pareto-unit" title="'+esc(axisLabel)+'">'+esc(axisLabel.replace(/ \(%\)$/,''))+'</p></div></div></div></div>';
 }
 function insContactDriverImpact(impact,R,evidence=false){
-  if(!impact)return '';
+  if(!impact){
+    const unavailable='There are no volume-weighted contact driver gaps to report for this selection.';
+    return evidence?'<h3>Contact driver impact</h3><p>'+unavailable+'</p>':{reason:unavailable};
+  }
   var kpi={aht:'AHT',csat:'CSAT',qa_score:'QA'}[metricId()];
   function amount(value){
     var v=Math.abs(value),unit=durationUnitSymbol();
@@ -5922,40 +6923,54 @@ function insContactDriverImpact(impact,R,evidence=false){
     var move=impact.direction==='lower_is_better'?'above':'below';
     return '<li><strong>'+esc(row.key)+'</strong> was '+move+' the selected '+kpi+' average, with a volume-weighted difference of '+esc(amount(row.impact))+'.</li>';
   }).join('')+'</ol>':'';
+  const factor=durationFactor(),impactUnit=metricKind()==='percent'?'percentage points':durationUnitSymbol();
   var detail=impact.rows.map(function(row,i){
-    var signed=(row.impact<0?'−':row.impact>0?'+':'')+amount(row.impact);
-    return '<tr><td>'+(i+1)+'</td><td>'+esc(row.key)+'</td><td class="n">'+n0(row.count)+'</td><td class="n">'+esc(fcValue(row.value))+'</td>'
-      +'<td class="n">'+esc(signed)+'</td><td class="n">'+n1(row.share*100)+'%</td><td class="n">'+n1(row.cumulative*100)+'%</td><td>'+(row.vital_few?'Vital few':'')+'</td></tr>';
+    var signed=(row.impact>0?'+':'')+relationshipReading(row.impact/factor,21)+' '+impactUnit;
+    return '<tr><td>'+(i+1)+'</td><th scope="row">'+esc(row.key)+'</th><td class="n">'+n0(row.count)+'</td><td class="n">'+esc(relationshipReading(row.value/factor,21)+' '+durationUnitSymbol())+'</td>'
+      +'<td class="n">'+esc(signed)+'</td><td class="n">'+relationshipReading(row.share*100,21)+'%</td><td class="n">'+relationshipReading(row.cumulative*100,21)+'%</td><td>'+(row.vital_few?'Vital few':'')+'</td></tr>';
   }).join('');
-  var table='<div class="scroll"><table><thead><tr><th>Rank</th><th>Contact driver</th><th>Eligible volume</th><th>'+kpi+'</th><th>Signed impact</th><th>Share of impact</th><th>Cumulative</th><th>Pareto group</th></tr></thead><tbody>'
+  var table='<div class="scroll" tabindex="0" aria-label="Contact driver impact values"><table><thead><tr><th>Rank</th><th>Contact driver</th><th>'+esc(gCountLabel(R))+'</th><th>'+kpi+'</th><th>Signed impact</th><th>Share of impact</th><th>Cumulative</th><th>Pareto group</th></tr></thead><tbody>'
     +detail+'</tbody></table></div>';
   var state=observedState(R);
-  if(evidence)return '<h3>Contact driver impact</h3>'+table+adverse
+  if(evidence)return '<h3>Contact driver impact</h3>'+chartAppliedScope({},R)+table+adverse
     +'<p>Impact weights the difference from the selected average by eligible volume. Positive impact is favorable. A row is in the priority set when it has a nonzero share and at least half of that share falls at or below the 80% cutoff.</p>';
   var leader=impact.adverse[0],leaders=leader?impact.rows.filter(row=>row.impact===leader.impact):[];
   var answer=leader?leaders.map(row=>row.key).join(', ')+(leaders.length>1?' tied for':' had')+' the largest unfavorable volume-weighted gap of '+amount(leader.impact)+'.'
     :'The selected work mix has no unfavorable driver gap to rank.';
-  return '<section id="g-driver-impact" class="g-chart-container-box"><div class="g-observed-filters">'+reportChartControls("drivers",state)+'</div>'
-    +gSlideResult(gSlideTakeaway(answer,
+  const signedRows=impact.rows.map(row=>({key:row.key,value:row.impact,status:row.impact===0?'Neutral':row.impact>0?'Favorable':'Unfavorable'}));
+  const chart=state.contactView==="impact-table"?table:state.contactView==="pareto"?
+    paretoChart(impact.rows,"Contact driver impact","Share of absolute impact (%)","Drivers within the 80% cutoff"):
+    '<figure class="g-insights-plot-frame">'+signedComparisonBars(signedRows,"Volume-weighted differences",true)+'</figure>';
+  return {
+    takeaway:gSlideTakeaway(answer,
       '<h4>Facts</h4><p>The selected '+kpi+' average was '+esc(fcValue(impact.baseline))+'. Impact combines each driver’s difference with eligible volume.</p>'+adverse
       +gNextSteps(impact.rows.filter(row=>row.vital_few&&row.impact<0).map(row=>row.key),
         'Review eligible volume and the contribution to the unfavorable gap for each contact driver.'),{labels:impact.rows.map(row=>row.key)}),
-      '<h3>Contact driver impact</h3>'+(state.driversView==="table"?table:
-      paretoChart(impact.rows,"Contact driver impact","Share of absolute impact (%)","Drivers within the 80% cutoff")))+'</section>';
+    visual:'<h3>Contact driver impact</h3>'+chart
+  };
 }
 function componentStat(value){
   return value!==0&&(Math.abs(value)<.001||Math.abs(value)>=1e6)?value.toExponential(2)
     :value.toLocaleString('en-US',{maximumSignificantDigits:4});
 }
+function correlationReading(coefficient,strength){
+  if(!Number.isFinite(coefficient))return 'unavailable';
+  return String(coefficient)+(strength?' ('+strength+')':'');
+}
+function relationshipReading(value,precision=8){
+  return value.toLocaleString('en-US',{maximumSignificantDigits:precision});
+}
+function relationshipMeasureLabel(pair){return pair.label.replace(/^Supplied /i,'');}
+function relationshipMeasureTitle(pair){return relationshipMeasureLabel(pair)+' ('+pair.unit.replace(/^Supplied /i,'')+')';}
 function componentOutcomeTitle(links){
   if(links.source==='D01')return chartMetricAxis();
   if(links.outcome==='pass_rate')return links.source==='D03'?'Customer satisfaction rate (Percent)':'Quality assurance pass rate (Percent)';
-  return links.source==='D03'?'Customer satisfaction (Supplied score)':'Quality assurance (Supplied score)';
+  return links.source==='D03'?'Customer satisfaction (Score)':'Quality assurance (Score)';
 }
-function fittedRangeText(fit,xTitle,yTitle){
+function estimatedRangeText(fit,xTitle,yTitle){
   if(fit?.length!==2||!fit.every(point=>point.every(Number.isFinite)))return '';
-  return 'On the fitted line, '+yTitle+' is '+componentStat(fit[0][1])+' at '+xTitle+' '+componentStat(fit[0][0])
-    +' and '+componentStat(fit[1][1])+' at '+xTitle+' '+componentStat(fit[1][0])+'.';
+  return 'Across the observed range, the analysis estimates '+yTitle+' at '+componentStat(fit[0][1])
+    +' when '+xTitle+' is '+componentStat(fit[0][0])+' and '+componentStat(fit[1][1])+' when it is '+componentStat(fit[1][0])+'.';
 }
 function componentPlot(links,row,relationship,evidence=false){
   var factor=links.source==='D01'?durationFactor():1;
@@ -5968,15 +6983,17 @@ function componentPlot(links,row,relationship,evidence=false){
     return {date:week.start,count:week.count,x:row.weekly_values[i]/factor,y:links.outcome_values[i]/factor};
   });
   var fit=(row.fit||[]).map(function(pair){return {x:pair[0]/xFactor,y:pair[1]/yFactor};});
-  var W=680,H=300,L=84,T=14,P=574,B=240;
+  var W=740,H=322,L=120,T=14,P=574,B=240;
   function axis(values,start,span){
     var min=Infinity,max=-Infinity;
     for(var value of values){min=Math.min(min,value);max=Math.max(max,value);}
     var norm=Math.max(Math.abs(min),Math.abs(max))||1;
     var low=min/norm,high=max/norm;
-    if(low===high)return {at:function(){return start+span/2;},ticks:[{at:start+span/2,label:chartNumber(low*norm,1)}]};
+    if(low===high)return {at:function(){return start+span/2;},ticks:[{at:start+span/2,label:relationship?relationshipReading(min):chartNumber(min,1)}]};
     var position=function(value){return start+span*(.04+.92*(value-low)/(high-low));};
-    const tickLabel=chartTickFormatter(1,(high-low)*norm/4);
+    const spacing=(high-low)*norm/4;
+    const precision=spacing>0?Math.min(21,Math.max(2,2+Math.ceil(Math.log10(norm)-Math.log10(spacing)))):21;
+    const tickLabel=relationship?value=>relationshipReading(value,precision):chartTickFormatter(1,spacing);
     return {at:function(value){return position(value/norm);},ticks:Array.from({length:5},function(_,i){
       var value=low+(high-low)*i/4;
       return {at:position(value),label:tickLabel(value*norm)};
@@ -5984,22 +7001,27 @@ function componentPlot(links,row,relationship,evidence=false){
   }
   var all=points.concat(fit);
   var x=axis(all.map(function(p){return p.x;}),L,P),y=axis(all.map(function(p){return p.y;}),B,T-B);
-  var unit={D01:durationUnitName(true),D03:'Supplied rating',D04:'Points'}[links.source];
-  var xTitle=row.label+' ('+(relationship?relationship.unit:unit)+')';
+  var unit={D01:durationUnitName(true),D03:'Rating points',D04:'Points'}[links.source];
+  var xTitle=relationship?relationshipMeasureTitle(relationship):row.label+' ('+unit+')';
   var yTitle=relationship?ML()+' ('+durationUnitName(true)+')':componentOutcomeTitle(links);
-  var chart='<svg class="g-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(yTitle+' by '+xTitle+' across '+n0(points.length)+' comparable weeks')+'">';
+  var chart='<svg class="g-chart" viewBox="0 0 '+W+' '+H+'" role="group" aria-label="'+esc(yTitle+' by '+xTitle+' across '+n0(points.length)+' comparable weeks')+'">';
   y.ticks.forEach(function(t){chart+='<line class="gc-grid" x1="'+L+'" x2="'+(L+P)+'" y1="'+t.at+'" y2="'+t.at+'"/><text x="'+(L-7)+'" y="'+(t.at+4)+'" text-anchor="end">'+esc(t.label)+'</text>';});
   x.ticks.forEach(function(t){chart+='<line class="gc-grid" x1="'+t.at+'" x2="'+t.at+'" y1="'+T+'" y2="'+B+'"/><text x="'+t.at+'" y="'+(B+18)+'" text-anchor="middle">'+esc(t.label)+'</text>';});
-  chart+='<text x="'+(L+P/2)+'" y="'+(H-16)+'" text-anchor="middle">'+esc(xTitle)+'</text>'
+  const rail=(vertices,vertical)=>'<polygon fill="var(--slate-400)" points="'+vertices.map(([a,b])=>vertical?a+','+b:b+','+a).join(' ')+'"/>';
+  chart+='<path d="M'+L+' '+T+' V'+B+' H'+(L+P)+'" stroke="var(--slate-400)" fill="none"/>'
+    +rail(scaleArrowVertices(L,L+P,15,15,B+46,9.5,14.5),false)+rail(scaleArrowVertices(T,B,15,15,W-18,9.5,14.5),true);
+  chart+='<text x="'+(L+P/2)+'" y="'+(H-10)+'" text-anchor="middle">'+esc(xTitle)+'</text>'
     +'<text transform="translate(14 '+((B+T)/2)+') rotate(-90)" text-anchor="middle">'+esc(yTitle)+'</text>';
   if(fit.length)chart+='<line class="gc-component-fit" x1="'+x.at(fit[0].x)+'" y1="'+y.at(fit[0].y)+'" x2="'+x.at(fit[1].x)+'" y2="'+y.at(fit[1].y)+'"/>';
   chart+=points.map(function(p){
-    return '<circle class="gc-component-point" cx="'+x.at(p.x)+'" cy="'+y.at(p.y)+'" r="3"><title>'
-      +esc(p.date+' · '+xTitle+' '+componentStat(p.x)+' · '+yTitle+' '+componentStat(p.y)+' · '+(p.counts||n0(p.count)+' observations'))+'</title></circle>';
+    const format=relationship?relationshipReading:componentStat;
+    var detail=p.date+' · '+xTitle+' '+format(p.x)+' · '+yTitle+' '+format(p.y)+' · '+(p.counts||n0(p.count)+' observations');
+    return '<circle role="img" tabindex="0"'+readingDetailAttributes(detail)+' class="gc-component-point" cx="'+x.at(p.x)+'" cy="'+y.at(p.y)+'" r="3"/>';
   }).join("")+'</svg>';
   var legend=[["week","One comparable week"]];
-  if(fit.length)legend.push(["fit","Fitted line"]);
-  if(relationship)return chartLegend(legend)+chart;
+  if(fit.length)legend.push(["fit","Estimated pattern"]);
+  const visual='<figure class="g-insights-plot-frame">'+chartLegend(legend)+chart+'</figure>';
+  if(relationship)return visual;
   var direction=Math.abs(row.r)<1e-12?'The paired weeks show no clear direction for '+row.label+'.'
     :'Weeks with higher '+row.label+' tended to have '+(row.r>0?'higher ':'lower ')+yTitle+'.';
   var meaning=links.source==="D01"?row.label+' is included in total handling time, so some of this association comes from how AHT is calculated.'
@@ -6012,34 +7034,30 @@ function componentPlot(links,row,relationship,evidence=false){
     :'A component included in the reported outcome can partly explain its association. Significance is unavailable for these comparisons.';
   var overview=relationshipOverview(links.rows,item=>Number.isFinite(item.r)?'Descriptive comparisons':'Unavailable',context);
   return '<div id="g-component-plot"><h4>'+esc(row.label+' and '+yTitle)+'</h4>'
-    +gSlideResult(gSlideTakeaway(direction,overview+'<h4>Facts</h4><p>'+n0(points.length)+' comparable weeks.</p>'+gTakeawayMeaning(meaning)+
+    +gSlideResult(gSlideTakeaway(direction,overview+'<h4>Facts</h4><p>'+n0(points.length)+' comparable weeks.</p>'
+      +(row.strength?'<p>Observed relationship strength is <strong>'+esc(row.strength)+'</strong>.</p>':'')+gTakeawayMeaning(meaning)+
       '<button type="button" class="g-linkbtn" data-chapter="g-component-evidence-'+esc(row.column)+'">See this component in Evidence</button>',{labels:[yTitle,...links.rows.map(item=>item.label)]}),
-      observedState(xR()).componentView==="table"?values:chartLegend(legend)+chart)+'</div>';
+      observedState(xR()).componentView==="table"?values:visual)+'</div>';
 }
 var LEVEL_TEST_METHODS={pearson:"Pearson",spearman:"Spearman",kendall_tau_b:"Kendall’s tau-b"};
+const CORRELATION_CONFIRMATORY_P=.05;
+const CORRELATION_EXPLORATORY_P=.10;
 function relationshipVariablePicker(id,options,value){
-  var index=options.findIndex(option=>option[0]===value);
-  function control(label,step,disabled){
-    return '<button type="button" class="btn secondary g-relationship-step g-compact-chart-control" id="'+id+(step<0?'-previous':'-next')
-      +'" data-relationship-step="'+step+'" aria-label="'+label+' variable" aria-disabled="'+disabled+'">'+label+'</button>';
-  }
-  return '<div class="g-relationship-picker" data-chart-selection role="group" aria-label="Choose relationship variable">'
-    +observedSelect(id,"Variable",options,value).replace(' data-observed-chart',' data-observed-chart aria-label="Variable"')
-    +control("Previous",-1,index<=0)+control("Next",1,index>=options.length-1)+'</div>';
+  return joinedChartChoice(id,'Variable',options,value,'variable','data-relationship-step');
 }
 function setRelationshipVariable(id,value){
   var choice=document.getElementById(id);
   choice.value=value;
   var picker=choice.closest('[data-chart-selection]');
-  picker.querySelector('[data-relationship-step="-1"]').setAttribute('aria-disabled',String(choice.selectedIndex<=0));
-  picker.querySelector('[data-relationship-step="1"]').setAttribute('aria-disabled',String(choice.selectedIndex>=choice.options.length-1));
+  picker.querySelector('[data-relationship-step="-1"]').disabled=choice.selectedIndex<=0;
+  picker.querySelector('[data-relationship-step="1"]').disabled=choice.selectedIndex>=choice.options.length-1;
 }
 function relationshipOverview(rows,categoryFor,note=''){
   var categories=['Significant qualified results','Inconclusive','Descriptive comparisons','Qualification held','Unavailable'];
   var items=categories.map(category=>{
     var matches=rows.filter(row=>categoryFor(row)===category);
     if(!matches.length)return '';
-    var labels=matches.slice(0,3).map(row=>row.label).join(', ');
+    var labels=matches.slice(0,3).map(relationshipMeasureLabel).join(', ');
     return '<li><strong>'+category+'</strong> · '+esc(labels)+(matches.length>3?' · '+n0(matches.length-3)+' more in Evidence':'')+'</li>';
   }).join('');
   return '<h4>Across variables</h4><ul class="g-relationship-overview">'+items+'</ul>'+(note?'<p>'+esc(note)+'</p>':'');
@@ -6050,34 +7068,44 @@ function qualifiedLevelTest(pair){
     &&Number.isFinite(test.coefficient)&&Math.abs(test.coefficient)<=1
     &&Number.isFinite(test.adjusted_p)&&test.adjusted_p>=0&&test.adjusted_p<=1?test:null;
 }
+function relationshipStrength(pair,R){
+  const test=qualifiedLevelTest(pair);
+  if(!test)return pair.strength;
+  return R?.insights?.correlation_strength_bands?.findLast(([minimum])=>Math.abs(test.coefficient)>=minimum)?.[1];
+}
 function metricRelationshipCategory(pair){
   var test=qualifiedLevelTest(pair);
-  if(test)return test.adjusted_p<=.05?'Significant qualified results':'Inconclusive';
+  if(test)return test.adjusted_p<=CORRELATION_CONFIRMATORY_P?'Significant qualified results':'Inconclusive';
   if(pair.status!=='descriptive'||!Number.isFinite(pair.r))return 'Unavailable';
   return pair.level_test?.status==='withheld'?'Qualification held':'Descriptive comparisons';
 }
+function correlationEvidenceTier(test){
+  if(test.adjusted_p<=CORRELATION_CONFIRMATORY_P)return 'Significant';
+  if(test.adjusted_p<=CORRELATION_EXPLORATORY_P)return 'Significant @ 90% (exploratory)';
+  return 'Not significant';
+}
 function metricQualificationText(pair){
   var category=metricRelationshipCategory(pair);
-  if(category==='Significant qualified results')return 'The qualified weekly-level test was significant after adjustment for multiple comparisons.';
-  if(category==='Inconclusive')return 'The qualified weekly-level test was inconclusive after adjustment for multiple comparisons.';
+  if(category==='Significant qualified results')return 'The weekly relationship met the significance cutoff.';
+  if(category==='Inconclusive')return 'The weekly relationship did not meet the significance cutoff.';
   if(category==='Qualification held')return 'Qualification is on hold.'+(pair.level_test.reason?' '+pair.level_test.reason:' Descriptive results are available.');
-  return category==='Descriptive comparisons'?'The observed relationship is descriptive. A qualified significance result is unavailable.':'';
+  return category==='Descriptive comparisons'?'The results show how the measures moved together. Statistical significance is unavailable.':'';
 }
 function metricPairStatus(pair,evidence=false){
   var qualified=qualifiedLevelTest(pair);
   if(pair.status==="descriptive"&&(qualified||Number.isFinite(pair.r))){
     var r=qualified?.coefficient??pair.r;
     var size=Math.abs(r);
-    if(size<1e-12)return 'The '+(qualified?'qualified':'observed')+' coefficient was '+(r===0?'zero':'negligible')+'. There is no directional takeaway for these paired weeks.';
-    var xTitle=pair.label.replace(/^Supplied /i,'')+' ('+pair.unit+')';
-    var fit=!qualified||qualified.method==='pearson'?pair.fit?.map(([x,y])=>[x,y/durationFactor()]):null;
-    var strength=size<.10?'very small':size<.30?'small':size<.50?'moderate':'strong';
-    var R=xR();
-    var direction=({higher_is_better:1,lower_is_better:-1})[R?.analysis_setup?.direction||R?.metric?.direction];
-    var y=r>0?'higher':'lower';
-    var interpretation=direction?' '+(r>0?'Higher':'Lower')+' '+ml()+' is '+(Math.sign(r)===direction?'favorable':'unfavorable')+' in this analysis.':'';
-    return 'The '+(qualified?'qualified':'observed')+' coefficient was '+strength+' in magnitude and pointed toward '+y+' '+ml()
-      +' as '+xTitle+' rises.'+interpretation+(evidence&&fit?' '+fittedRangeText(fit,xTitle,chartMetricAxis()):'');
+    if(size<1e-12)return 'These weeks show no clear direction between the two measures.';
+    const xLabel=metricSentenceCase(relationshipMeasureLabel(pair));
+    const fit=!qualified||qualified.method==='pearson'?pair.fit?.map(([x,y])=>[x,y/durationFactor()]):null;
+    const R=xR(),strength=relationshipStrength(pair,R);
+    const direction=({higher_is_better:1,lower_is_better:-1})[R?.analysis_setup?.direction||R?.metric?.direction];
+    const y=r>0?'higher':'lower';
+    const interpretation=direction?' '+(r>0?'Higher':'Lower')+' '+ml()+' is '+(Math.sign(r)===direction?'favorable':'unfavorable')+' in this analysis.':'';
+    return 'Weeks with higher '+xLabel+' tended to have '+y+' '+ml()+'.'
+      +(strength?' The relationship was '+strength.toLowerCase()+'.':'')+interpretation
+      +(evidence&&fit?' '+estimatedRangeText(fit,relationshipMeasureTitle(pair),chartMetricAxis()):'');
   }
   return {constant:"At least one measure stayed constant across the comparable weeks.",
     insufficient_weeks:"Fewer than eight complete weeks had both measures.",
@@ -6088,14 +7116,15 @@ function metricPair(R,pair){
   var level=qualifiedLevelTest(pair);
   var scatter=level&&level.method!=='pearson'?{...pair,fit:null}:pair;
   var qualification=metricQualificationText(pair);
+  const selectedTest=level?'<div class="scroll"><table aria-label="Significance for selected relationship"><thead><tr><th>Adjusted p-value</th><th>Significance</th></tr></thead>'
+    +'<tbody><tr><td>'+esc(String(level.adjusted_p))+'</td><td>'+esc(correlationEvidenceTier(level))+'</td></tr></tbody></table></div>':'';
   var details=relationshipOverview(R.insights.metric_relationships,metricRelationshipCategory)
-    +(qualification?'<h4>Facts</h4><p>'+esc(qualification)+'</p>':'')
+    +'<h4>Facts</h4><p>'+n0(pair.weeks.length)+' comparable weeks.</p>'+(qualification?'<p>'+esc(qualification)+'</p>':'')
     +(pair.status==='descriptive'?'<h4>Next step</h4><p>Check whether the pattern also appears within individual Lines of Business.</p>':'');
-  return '<div id="g-metric-pair"><h4>'+esc(ML()+' and '+pair.label)+'</h4>'
-    +'<p class="muted">'+n0(pair.weeks.length)+' comparable weeks</p>'
-    +gSlideResult(gSlideTakeaway(metricPairStatus(pair),details,{labels:[pair.label.replace(/^Supplied /i,''),...R.insights.metric_relationships.map(item=>item.label)]}),
-      pair.weeks.length?(observedState(R).relationshipView==="table"?pairedWeeklyTable(pair):componentPlot({},scatter,pair)):'')
-    +'<button type="button" class="g-linkbtn" data-chapter="g-metric-evidence-'+esc(pair.id)+'">See this comparison in Evidence</button></div>';
+  return '<div id="g-metric-pair"><h4>'+esc(ML()+' and '+relationshipMeasureLabel(pair))+'</h4>'
+    +gSlideResult(gSlideTakeaway(metricPairStatus(pair),details,{labels:R.insights.metric_relationships.map(relationshipMeasureLabel)}),
+      pair.weeks.length?(observedState(R).relationshipView==="table"?selectedTest+pairedWeeklyTable(pair):componentPlot({},scatter,pair)):'')
+    +'</div>';
 }
 function selectMetricRelationship(R,id){
   var pair=R.insights.metric_relationships.find(function(candidate){return candidate.id===id;});
@@ -6150,8 +7179,8 @@ function metricRelationships(R){
   var pairs=R.insights.metric_relationships;
   if(!pairs||!pairs.length)return '';
   var chosen=pairs.find(function(pair){return pair.id===observedState(R).relationship;})||pairs[0];
-  return '<section id="g-metric-relationships-card" class="g-chart-container-box" aria-labelledby="g-metric-relationships"><h3 id="g-metric-relationships">How other measures move with weekly performance</h3>'
-    +'<div class="g-observed-filters">'+relationshipVariablePicker("g-metric-choice",pairs.map(pair=>[pair.id,pair.label]),chosen.id)
+  return '<section id="g-metric-relationships-card" class="g-chart-container-box">'
+    +'<div class="g-observed-filters">'+relationshipVariablePicker("g-metric-choice",pairs.map(pair=>[pair.id,relationshipMeasureLabel(pair)]),chosen.id)
     +reportChartControls("relationship",observedState(R))+'</div>'+metricPair(R,chosen)+'</section>';
 }
 function metricRelationshipChanges(pair){
@@ -6160,10 +7189,12 @@ function metricRelationshipChanges(pair){
   var outcomeUnit=metricKind()==="percent"?"percentage points":durationUnitName(false);
   var direction='A correlation summary is unavailable for these changes.';
   if(Number.isFinite(pair.change_r)){
-    direction='Observed Pearson correlation across '+n0(changes.length)+' changes was '+componentStat(pair.change_r)+'.';
+    direction='Observed Pearson correlation across '+n0(changes.length)+' changes was '
+      +correlationReading(pair.change_r,pair.change_strength)+'.';
     if(Number.isFinite(pair.r)&&Math.abs(pair.r)>=1e-12&&Math.abs(pair.change_r)>=1e-12){
       direction+=' The direction '+(Math.sign(pair.r)===Math.sign(pair.change_r)?'matched':'differed from')
-        +' the descriptive Pearson correlation across '+n0(pair.weeks.length)+' weekly levels ('+componentStat(pair.r)+').';
+        +' the descriptive Pearson correlation across '+n0(pair.weeks.length)+' weekly levels, '
+        +correlationReading(pair.r,pair.strength)+'.';
     }
   }
   var effect=pair.change_effect, slope='';
@@ -6171,37 +7202,43 @@ function metricRelationshipChanges(pair){
     var incrementUnit=pair.unit==="supplied score"?"score units":pair.unit;
     if(effect.increment===1)incrementUnit=({contacts:"contact",surveys:"survey",seconds:"second","score units":"score unit"})[incrementUnit]||incrementUnit;
     var estimate=effect.estimate/durationFactor();
-    slope='<p><strong>Descriptive slope.</strong> '+esc('A weekly change in '+metricSentenceCase(pair.label)+' that was '
-      +componentStat(effect.increment)+' '+incrementUnit+' higher was associated with an estimated '
-      +(estimate>0?'+':'')+componentStat(estimate)+' '+outcomeUnit+' difference in the weekly change in '+ml()+'.')+'</p>';
+    slope='<p><strong>Descriptive slope.</strong> '+esc('A weekly change in '+metricSentenceCase(relationshipMeasureLabel(pair))+' that was '
+      +relationshipReading(effect.increment)+' '+incrementUnit+' higher was associated with an estimated '
+      +(estimate>0?'+':'')+relationshipReading(estimate)+' '+outcomeUnit+' difference in the weekly change in '+ml()+'.')+'</p>';
   }
   return '<details open class="g-values"><summary>Show consecutive-week changes ('+n0(changes.length)+')</summary>'
     +'<p>Each row compares two consecutive weeks with values for both measures. These are observed changes.</p>'
     +'<p>'+esc(direction)+'</p>'+slope
     +'<div class="scroll"><table><thead><tr><th scope="col">From week</th><th scope="col">To week</th>'
-    +'<th scope="col">'+esc('Change in '+pair.label+' ('+pair.unit+')')+'</th>'
+    +'<th scope="col">'+esc('Change in '+relationshipMeasureTitle(pair))+'</th>'
     +'<th scope="col">'+esc('Change in '+ML()+' ('+outcomeUnit+')')+'</th></tr></thead><tbody>'
     +changes.map(function(change){
       return '<tr><th scope="row">'+esc(change.from_week)+'</th><td>'+esc(change.to_week)+'</td>'
-        +'<td>'+esc(componentStat(change.measure))+'</td><td>'+esc(componentStat(change.outcome/durationFactor()))+'</td></tr>';
+        +'<td>'+esc(relationshipReading(change.measure,21))+'</td><td>'+esc(relationshipReading(change.outcome/durationFactor(),21))+'</td></tr>';
     }).join('')+'</tbody></table></div></details>';
 }
 function pairedWeeklyTable(pair){
-  return '<div class="scroll" tabindex="0" aria-label="Paired weekly values"><table><thead><tr><th scope="col">Week of</th><th scope="col">'+esc(pair.label+' ('+pair.unit+')')+'</th><th scope="col">'+esc(ML()+' ('+durationUnitName(true)+')')+'</th><th scope="col">Measure observations</th><th scope="col">KPI observations</th></tr></thead><tbody>'
-      +pair.weeks.map(function(week){return '<tr><th scope="row">'+esc(week.start)+'</th><td>'+esc(componentStat(week.measure))+'</td><td>'+esc(componentStat(week.outcome/durationFactor()))+'</td><td>'+n0(week.measure_count)+'</td><td>'+n0(week.outcome_count)+'</td></tr>';}).join('')
+  return '<div class="scroll g-relationship-values" tabindex="0" aria-label="Paired weekly values"><table><thead><tr><th scope="col">Week of</th><th scope="col">'+esc(relationshipMeasureTitle(pair))+'</th><th scope="col">'+esc(ML()+' ('+durationUnitName(true)+')')+'</th><th scope="col">Measure observations</th><th scope="col">KPI observations</th></tr></thead><tbody>'
+      +pair.weeks.map(function(week){return '<tr><th scope="row">'+esc(week.start)+'</th><td>'+esc(relationshipReading(week.measure,21))+'</td><td>'+esc(relationshipReading(week.outcome/durationFactor(),21))+'</td><td>'+n0(week.measure_count)+'</td><td>'+n0(week.outcome_count)+'</td></tr>';}).join('')
       +'</tbody></table></div>';
 }
-function metricRelationshipEvidence(pairs){
+function metricRelationshipEvidence(pairs,R){
   if(!pairs||!pairs.length)return '';
-  var summary='<div class="scroll"><table><thead><tr><th>Measure</th><th>Status</th><th>Comparable weeks</th><th>Ranking share</th><th>Cumulative</th></tr></thead><tbody>'
-    +pairs.map(pair=>{var priority=pair.strength_priority;
-      return '<tr><th scope="row">'+esc(pair.label)+'</th><td>'+esc(metricRelationshipCategory(pair))+'</td><td>'+n0(pair.weeks.length)+'</td><td>'+(priority?n1(priority.share*100)+'%':'—')+'</td><td>'+(priority?n1(priority.cumulative*100)+'%':'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
-  return '<h3>Weekly metric relationship evidence</h3>'+chartScopeTitle(xR(),'Weekly relationships')
-    +'<p>Each point represents one comparable week. Where shown, the fitted line describes the observed direction across the range.</p>'+summary+pairs.map(function(pair){
-    var stat=pair.status==="descriptive"?' Pearson correlation '+componentStat(pair.r)+'.':'';
+  const showTests=pairs.some(qualifiedLevelTest);
+  var summary='<div class="scroll"><table aria-label="Weekly relationship results"><thead><tr><th>Measure</th><th>Strength</th><th>Status</th>'
+    +(showTests?'<th>Adjusted p-value</th>':'')+'<th>Comparable weeks</th><th>Ranking share</th><th>Cumulative</th></tr></thead><tbody>'
+    +pairs.map(pair=>{const priority=pair.strength_priority,test=qualifiedLevelTest(pair);
+      return '<tr><th scope="row">'+esc(relationshipMeasureLabel(pair))+'</th><td>'+esc(relationshipStrength(pair,R)||'—')+'</td><td>'
+        +esc(test?correlationEvidenceTier(test):metricRelationshipCategory(pair))+'</td>'
+        +(showTests?'<td>'+(test?esc(String(test.adjusted_p)):'—')+'</td>':'')+'<td>'+n0(pair.weeks.length)+'</td><td>'
+        +(priority?n1(priority.share*100)+'%':'—')+'</td><td>'+(priority?n1(priority.cumulative*100)+'%':'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
+  return '<h3>Weekly metric relationship evidence</h3>'+chartAppliedScope({},R)
+    +'<p>Each point represents one comparable week. The estimated pattern summarizes how the measures moved together across the observed range.</p>'+summary+pairs.map(function(pair){
+    var stat=pair.status==="descriptive"?' Pearson correlation '+correlationReading(pair.r,pair.strength)+'.':'';
     var qualified=qualifiedLevelTest(pair);
-    if(qualified)stat=' Qualified weekly-level test: '+LEVEL_TEST_METHODS[qualified.method]+'. Signed coefficient '+String(qualified.coefficient)
-      +'. Adjusted p-value '+String(qualified.adjusted_p)+'.';
+    if(qualified)stat=' Qualified weekly-level test: '+LEVEL_TEST_METHODS[qualified.method]+'. Signed coefficient '
+      +correlationReading(qualified.coefficient,relationshipStrength(pair,R))
+      +'. Adjusted p-value '+String(qualified.adjusted_p)+'. '+correlationEvidenceTier(qualified)+'.';
     else if(pair.status==='descriptive')stat+=' '+metricQualificationText(pair);
     var priority=pair.strength_priority;
     var ranking=priority?' Share of the descriptive Pearson strength ranking score '+n1(priority.share*100)+'%. Cumulative share '+n1(priority.cumulative*100)+'%.'
@@ -6209,7 +7246,7 @@ function metricRelationshipEvidence(pairs){
     var basis=pair.matched?(pair.source==="D03"?" Survey response business dates.":" Quality evaluation business dates.")
       +" Only agent-days with matching Line of Business and contact driver contribute on either side."
       :" Complete business weeks from the active primary data.";
-    return '<section class="g-relationship-evidence" id="g-metric-evidence-'+esc(pair.id)+'"><h4>'+esc(pair.label)+'</h4><p>'
+    return '<section class="g-relationship-evidence" id="g-metric-evidence-'+esc(pair.id)+'"><h4>'+esc(relationshipMeasureLabel(pair))+'</h4><p>'
       +esc(metricPairStatus(pair,true)+stat+ranking+(pair.file?' KPI source: '+pair.outcome_file+'. Measure source: '+pair.file+'.'+basis:''))
         +'</p>'+(pair.weeks.length?'<details open class="g-values"><summary>Show paired weekly values</summary>'+pairedWeeklyTable(pair)+'</details>':'')+metricRelationshipChanges(pair)+'</section>';
   }).join('');
@@ -6224,44 +7261,56 @@ function componentRelationships(R){
     +reportChartControls("components",observedState(R))+'</div>'
     +componentPlot(links,chosen)+'</section>';
 }
-function componentLinkEvidence(links){
+function componentLinkEvidence(links,R){
   if(!links)return '';
-  var sources={D01:'Contact records with talk, hold and after-call work recorded',D03:'Customer surveys with a supplied CSAT score and all compared ratings',D04:'Quality audits with a supplied QA score and all compared factors'};
+  var sources={D01:'Contact records with talk, hold and after-call work recorded',D03:'Customer surveys with a CSAT score and all compared ratings',D04:'Quality audits with a QA score and all compared factors'};
   if(links.outcome==='pass_rate')sources[links.source]=links.source==='D03'
     ?'Customer surveys with a satisfaction outcome and all compared ratings'
     :'Quality audits with a pass outcome and all compared factors';
-  return '<section id="g-component-relationship-evidence"><h3>Weekly component relationships</h3><p>'+esc(sources[links.source])+'. Each point pairs the component and outcome averages for one complete week. The fitted line shows how those values moved together. When a component contributes to the outcome, part of the relationship follows from how the outcome is calculated.</p>'
-    +'<div class="scroll"><table><thead><tr><th>Component</th><th class="n">Correlation</th><th class="n">R squared</th><th class="n">Slope</th></tr></thead><tbody>'
-    +links.rows.map(function(row){return '<tr><td>'+esc(row.label)+'</td><td class="n">'+componentStat(row.r)+'</td><td class="n">'+componentStat(row.r_squared)+'</td><td class="n">'+componentStat(row.slope)+'</td></tr>';}).join('')
+  return '<section id="g-component-relationship-evidence"><h3>Weekly component relationships</h3>'+chartAppliedScope({},R)
+    +'<p>'+esc(sources[links.source])+'. Each point pairs the component and outcome averages for one complete week. The estimated pattern shows how those values moved together. When a component contributes to the outcome, part of the relationship follows from how the outcome is calculated.</p>'
+    +'<details class="g-values"><summary>How the estimated pattern was calculated</summary><p>The straight-line model requires eight complete paired weeks with variation. R² below 0.20 is a weak fit, 0.20 to 0.50 inclusive is intermediate, and above 0.50 is more pronounced.</p></details>'
+    +'<div class="scroll"><table><thead><tr><th>Component</th><th class="n">Correlation</th><th>Strength</th><th class="n">R squared</th><th class="n">Slope</th></tr></thead><tbody>'
+    +links.rows.map(function(row){return '<tr><td>'+esc(row.label)+'</td><td class="n">'+esc(correlationReading(row.r))+'</td><td>'+esc(row.strength||'—')+'</td><td class="n">'+componentStat(row.r_squared)+'</td><td class="n">'+componentStat(row.slope)+'</td></tr>';}).join('')
     +'</tbody></table></div><details open><summary>'+n0(links.weeks.length)+' weeks compared</summary><p class="muted">Week start and observations used</p><ul>'
     +links.weeks.map(function(week){return '<li>'+esc(week.start)+' · '+n0(week.count)+'</li>';}).join('')+'</ul></details>'
     +links.rows.map(row=>'<section id="g-component-evidence-'+esc(row.column)+'"><h4>'+esc(row.label)+' weekly pairs</h4>'
       +componentPlot(links,row,null,true)+'</section>').join('')+'</section>';
 }
-function insComponents(I,R,evidence=false){var c=I.components;if(!c||!c.rows.length)return '';
+function insComponents(I,R,evidence=false){
+  var c=I.components,rows=c?.rows.filter(row=>Number.isFinite(row.lost)&&row.lost>0)||[];
+  if(!rows.length)return '';
   var qa=c.kind==='qa';
-  var largest=Math.max(...c.rows.map(row=>row.share));
-  var leaders=c.rows.filter(row=>row.share===largest);
-  var message=largest>0?(leaders.length===1
+  var largest=Math.max(...rows.map(row=>row.share));
+  var leaders=rows.filter(row=>row.share===largest);
+  var message=leaders.length===1
     ?leaders[0].label+' accounted for '+n1(largest*100)+'% of the measured shortfall from the highest scores observed in the source file.'
-    :n0(leaders.length)+' components tied for the largest share of the measured shortfall at '+n1(largest*100)+'% each.')
-    :'There was no measured shortfall to rank in this selection.';
+    :n0(leaders.length)+' components tied for the largest share of the measured shortfall at '+n1(largest*100)+'% each.';
   var title='<h3>Measured component shortfalls</h3>'+(evidence?chartScopeTitle(R,'Component shortfall'):'');
   var noun=qa?'evaluations':'surveys',unit=qa?'points':'rating points';
   var basis='Each eligible record is compared with the highest value observed for that component in the source file.';
   var table='<div class="scroll"><table><thead><tr><th>Component</th><th>Eligible '+noun+'</th><th>Average</th><th>Observed source maximum</th><th>Shortfall ('+unit+')</th><th>Share</th></tr></thead><tbody>'
-   +c.rows.map(p=>'<tr><th scope="row">'+esc(p.label)+'</th><td>'+n0(p.n)+'</td><td>'+componentStat(p.mean)+'</td><td>'+componentStat(p.full)
-     +'</td><td>'+displayNumber(p.lost,1)+'</td><td>'+percentNumber(p.share*100)+'%</td></tr>').join('')+'</tbody></table></div>';
+   +rows.map(p=>'<tr><th scope="row">'+esc(p.label)+'</th><td>'+n0(p.n)+'</td><td>'+relationshipReading(p.mean,21)+'</td><td>'+relationshipReading(p.full,21)
+     +'</td><td>'+relationshipReading(p.lost,21)+'</td><td>'+relationshipReading(p.share*100,21)+'%</td></tr>').join('')+'</tbody></table></div>';
   if(evidence)return title+'<p>'+esc(message)+' '+basis+'</p>'+table;
-  var state=observedState(R),bars=c.rows.map(row=>({key:row.label,value:row.lost}));
+  var state=observedState(R),maxLoss=Math.max(...rows.map(row=>row.lost));
+  const axis=scaleArrowVertices(0,640,15,15,14.5,9.5,14.5).map(([y,x])=>x+','+y).join(' ');
+  const graphic='<figure class="g-insights-plot-frame g-shortfall-plot" aria-label="Shortfalls by component">'
+    +'<div class="g-shortfall-rows">'+rows.map(row=>'<div class="barrow" tabindex="0"'
+      +readingDetailAttributes(row.label+' · '+relationshipReading(row.lost,21)+' '+unit+' lost · '+n0(row.n)+' eligible '+noun)
+      +'><span>'+esc(row.label)+'</span><i aria-hidden="true" style="width:'+row.lost/maxLoss*100+'%"></i><span>'+esc(relationshipReading(row.lost))+'</span></div>').join('')
+    +'<div class="barrow"><div class="g-shortfall-axis"><span>0</span><span>'+esc(relationshipReading(maxLoss))+'</span>'
+    +'<svg viewBox="0 0 640 29" preserveAspectRatio="none" role="img" aria-label="Shortfall scale in '+unit+'"><polygon fill="var(--slate-400)" points="'+axis+'"/></svg></div></div></div></figure>';
   var facts='<h4>Facts</h4><p>'+esc(basis)+'</p>'+leaders.map(row=>'<p>'+esc(row.label+': '+displayNumber(row.lost,1)+' '+unit
     +' across '+n0(row.n)+' eligible '+noun+'.')+'</p>').join('');
   return '<section id="g-shortfalls-panel">'+reportChartControls("shortfalls",state)
-    +gSlideResult(gSlideTakeaway(message,facts,{labels:leaders.map(row=>row.label)}),title+(state.shortfallsView==="table"?table:
-      comparisonBars(bars,row=>chartNumber(row.value,1),value=>chartNumber(value,1),'Measured component shortfall ('+unit+')',true)) )+'</section>';
+    +gSlideResult(gSlideTakeaway(message,facts,{labels:leaders.map(row=>row.label)}),title+(state.shortfallsView==="table"?table:graphic))+'</section>';
 }
-function componentMovementValue(value,source){
-  return value===null?'—':source==='D01'?fcValue(value):componentStat(value)+(source==='D03'?' rating':' pts');
+function componentMovementValue(value,source,exact=false){
+  if(value===null)return '—';
+  if(!exact&&source==='D01')return fcValue(value);
+  const unit={D01:durationUnitSymbol(),D03:'rating points',D04:'pts'}[source];
+  return (exact?relationshipReading(source==='D01'?value/durationFactor():value,21):componentStat(value))+' '+unit;
 }
 function componentMovementScope(m){
   var s=m.selection;
@@ -6269,9 +7318,13 @@ function componentMovementScope(m){
     +' · Before From '+esc(s.before_start)+' Until '+esc(s.before_end)+' ('+n0(m.counts[0])+' observations)'
     +' · After From '+esc(s.after_start)+' Until '+esc(s.after_end)+' ('+n0(m.counts[1])+' observations)</p>';
 }
+function componentMovementUnavailable(m){
+  return m.reason||(m.counts.some(count=>!count)
+    ?'At least one period has no eligible component observations. Try another date range or team lead.':'');
+}
 function componentMovementChart(m,title){
-  if(m.reason)return '<p>'+esc(m.reason)+'</p>';
-  if(m.counts.some(count=>!count))return '<p>At least one period has no eligible component observations. Try another date range or team lead.</p>';
+  var reason=componentMovementUnavailable(m);
+  if(reason)return '';
   var values=m.rows.flatMap(row=>[row.before,row.after]),low=Math.min(...values),high=Math.max(...values);
   var left=238,right=640,bottom=m.rows.length*30+8;
   var minimumSpan={D01:Math.max(1,.1*durationFactor()),D03:.1,D04:1}[m.source];
@@ -6282,7 +7335,7 @@ function componentMovementChart(m,title){
   hi=Math.min(Number.MAX_VALUE/scale,midpoint+span/2);
   if(m.source==='D01'&&lo<0){hi=Math.min(Number.MAX_VALUE/scale,hi-lo);lo=0;}
   function x(value){return lo===hi?(left+right)/2:left+(right-left)*(value/scale-lo)/(hi-lo);}
-  var chart='<svg class="g-chart" viewBox="0 0 760 '+(bottom+42)+'" role="img" aria-label="'+esc(title)+'">';
+  var chart='<svg class="g-chart" viewBox="0 0 760 '+(bottom+72)+'" role="group" aria-label="'+esc(title)+'">';
   var ticks=lo===hi?[low]:Array.from({length:5},(_,i)=>(lo+(hi-lo)*i/4)*scale);
   ticks.forEach(function(value){
     var at=x(value);
@@ -6294,18 +7347,23 @@ function componentMovementChart(m,title){
     var change=row.change;
     var delta=change===null?'—':(change>0?'+':'')+(m.source==='D01'?componentStat(change/durationFactor())+' '+durationUnitSymbol():componentMovementValue(change,m.source));
     var title=row.label+' · Before '+componentMovementValue(row.before,m.source)+' · After '+componentMovementValue(row.after,m.source)+' · Change '+delta;
-    chart+='<g><title>'+esc(title)+'</title><text x="224" y="'+(y+4)+'" text-anchor="end">'+esc(row.label)+'</text>'
+    chart+='<g class="g-movement-row" role="img" tabindex="0"'+readingDetailAttributes(title)+'><text x="224" y="'+(y+4)+'" text-anchor="end">'+esc(row.label)+'</text>'
+      +'<rect class="g-movement-track" x="'+left+'" y="'+(y-9)+'" width="'+(right-left)+'" height="18" rx="4"/>'
       +'<line class="g-movement-line" x1="'+before+'" x2="'+after+'" y1="'+y+'" y2="'+y+'"/>'
       +'<circle class="g-movement-before" cx="'+before+'" cy="'+y+'" r="4"/>'
       +(sign?'<polygon class="g-movement-after" points="'+after+','+y+' '+tail+','+(y-4)+' '+tail+','+(y+4)+'"/>':'')
       +'<text class="g-movement-delta" x="746" y="'+(y+4)+'" text-anchor="end">'+esc(signedChartNumber(change,m.source==='D01'?durationFactor():1))+'</text></g>';
   });
-  var axis={D01:'Component duration',D03:'Supplied component rating',D04:'Component score'};
-  return chart+'<text x="'+((left+right)/2)+'" y="'+(bottom+34)+'" text-anchor="middle">'+esc(axis[m.source])+'</text></svg>';
+  var axis={D01:'Component duration',D03:'Component rating',D04:'Component score'};
+  const rail=scaleArrowVertices(left,right,15,15,bottom+36,9.5,14.5).map(([y,x])=>x+','+y).join(' ');
+  return '<figure class="g-insights-plot-frame">'+chart+'<polygon fill="var(--slate-400)" points="'+rail+'"/>'
+    +'<text x="'+((left+right)/2)+'" y="'+(bottom+66)+'" text-anchor="middle">'+esc(axis[m.source])+'</text></svg></figure>';
 }
 function componentMovementTable(m,title){
-  return '<div class="scroll" tabindex="0" aria-label="'+esc(title)+'"><table><thead><tr><th scope="col">Component</th><th scope="col">Before average</th><th scope="col">After average</th><th scope="col">Change</th></tr></thead><tbody>'
-    +m.rows.map(function(row){return '<tr><th scope="row">'+esc(row.label)+'</th>'+[row.before,row.after,row.change].map(value=>'<td class="n">'+esc(componentMovementValue(value,m.source))+'</td>').join('')+'</tr>';}).join('')
+  var reason=componentMovementUnavailable(m);
+  return (reason?'<p>'+esc(reason)+'</p>':'')
+    +'<div class="scroll" tabindex="0" aria-label="'+esc(title)+'"><table><thead><tr><th scope="col">Component</th><th scope="col">Before average</th><th scope="col">After average</th><th scope="col">Change</th></tr></thead><tbody>'
+    +m.rows.map(function(row){return '<tr><th scope="row">'+esc(row.label)+'</th>'+[row.before,row.after,row.change].map(value=>'<td class="n">'+esc(componentMovementValue(value,m.source,true))+'</td>').join('')+'</tr>';}).join('')
     +'</tbody></table></div>';
 }
 function componentMovementEvidence(R,m){
@@ -6314,7 +7372,7 @@ function componentMovementEvidence(R,m){
   var source=(gReportDatasets(R)||[]).find(item=>item.code===m.source);
   return '<section id="g-component-movement-evidence"><h4>Before and After component evidence</h4>'
     +'<p>Source '+esc(source?.file||m.source)+'. Each average pools eligible observations with component values in its date range. Where shown, the circle marks Before and the arrowhead marks After.</p>'
-    +componentMovementScope(m)+(m.reason?'<p>'+esc(m.reason)+'</p>':'')+componentMovementTable(m,componentMovementTitle(R))+'</section>';
+    +componentMovementScope(m)+componentMovementTable(m,componentMovementTitle(R))+'</section>';
 }
 function movementFilterFields(R,draft){
   var m=R.insights.component_movement,start=R.scope.start,end=R.scope.end;
@@ -6346,60 +7404,65 @@ function componentMovementTitle(R){
     ?'Performance comparison between the 1st and 2nd half of the baseline period'
     :'Performance comparison between the selected periods';
 }
+function componentMovementTakeaway(m){
+  if(!m)return 'Choose at least two report dates with an eligible component source to compare periods.';
+  var reason=componentMovementUnavailable(m);
+  if(reason)return reason;
+  var comparable=m.rows.filter(row=>Number.isFinite(row.change)&&Number.isFinite(row.before)&&Number.isFinite(row.after));
+  if(!comparable.length)return 'No component had eligible values in both periods.';
+  var greatest=Math.max(...comparable.map(row=>Math.abs(row.change)));
+  if(greatest===0)return 'The compared component averages stayed the same across the two selected periods.';
+  var leaders=comparable.filter(row=>Math.abs(row.change)===greatest);
+  if(leaders.length>1)return n0(leaders.length)+' components tied for the largest change in either direction.';
+  var row=leaders[0],before=componentMovementValue(row.before,m.source),after=componentMovementValue(row.after,m.source);
+  return before===after?row.label+' had the largest measured change. Both values display as '+after+'.'
+    :row.label+' had the largest change, from '+before+' in the first period to '+after+' in the second.';
+}
 function componentMovement(R){
   var m=R.insights.component_movement,state=observedState(R),title=componentMovementTitle(R);
-  if(!m)return gSlideTakeaway('Choose at least two report dates with an eligible component source to compare periods.');
-  var comparable=m.rows.filter(row=>Number.isFinite(row.change)&&Number.isFinite(row.before)&&Number.isFinite(row.after));
-  var takeaway='';
-  if(!m.reason&&comparable.length){
-    var greatest=Math.max(...comparable.map(row=>Math.abs(row.change)));
-    var leaders=comparable.filter(row=>Math.abs(row.change)===greatest);
-    if(greatest===0)takeaway='The compared component averages stayed the same across the two selected periods.';
-    else if(leaders.length===1){
-      var row=leaders[0],before=componentMovementValue(row.before,m.source),after=componentMovementValue(row.after,m.source);
-      takeaway=before===after?row.label+' had the largest measured change. Both values display as '+after+'.'
-        :row.label+' had the largest change, from '+before+' in the first period to '+after+' in the second.';
-    }else takeaway=n0(leaders.length)+' components tied for the largest change in either direction.';
-  }
+  var takeaway=componentMovementTakeaway(m);
+  if(!m)return gSlideTakeaway(takeaway);
+  const reason=componentMovementUnavailable(m);
   return '<section id="g-component-movement" class="g-chart-container-box" aria-labelledby="g-component-movement-title"><h3 id="g-component-movement-title" data-slide-content-title>'+esc(title)+'</h3>'
-    +presentationScopeTitle(R,{agentGroup:m.selection.group?'Team lead '+m.selection.group:null})
     +'<div class="g-observed-filters">'+reportChartControls("movement",state)+'</div>'
-    +(title.includes('selected periods')?componentMovementScope(m):'')
-    +gSlideResult(gSlideTakeaway(takeaway||m.reason||'No component had eligible values in both periods.','',{labels:m.rows.map(row=>row.label)}),
-      state.movementView==="table"?componentMovementTable(m,title)
+    +componentMovementScope(m)+(reason?'<p class="g-movement-scope" role="status">'+esc(reason)+'</p>':'')
+    +gSlideResult(gSlideTakeaway(takeaway,'',{labels:m.rows.map(row=>row.label)}),
+      state.movementView==="table"?(reason?'':componentMovementTable(m,title))
       :componentMovementChart(m,title))
     +'<button type="button" id="g-movement-evidence-link" class="g-linkbtn" data-chapter="g-component-movement-evidence">See comparison in Evidence</button></section>';
 }
 function cartCondition(cart,step){
   var feature=cart.features[step.feature];
-  if(step.threshold===null)return step.accepts_missing?'missing':'present';
-  var operator={"<=":"at or below",">":"above","<":"below",">=":"at or above"}[step.operator]||step.operator;
-  return operator+' '+step.threshold+' '+reportUnitSymbol(feature.unit)
+  if(step.threshold===null)return step.accepts_missing?'No value recorded':'Value recorded';
+  var operator={"<=":"at or below","≤":"at or below",">":"above","<":"below",">=":"at or above","≥":"at or above"}[step.operator]||step.operator;
+  return operator+' '+relationshipReading(step.threshold,21)+' '+reportUnitSymbol(feature.unit).replace(/^Supplied /i,'')
     +(step.accepts_missing&&step.has_missing?' or no value recorded':'');
 }
 function cartConditions(cart,path,showFitValues){
   return '<ol>'+path.conditions.map(function(step){
     var feature=cart.features[step.feature];
     var value=showFitValues&&Number.isFinite(step.fit_value)?' · Fit '+fcValue(step.fit_value):'';
-    return '<li>'+esc(feature.label+' ('+feature.source+') · '+cartCondition(cart,step)+value)+'</li>';
+    return '<li>'+esc(relationshipMeasureLabel(feature)+' ('+feature.source+') · '+cartCondition(cart,step)+value)+'</li>';
   }).join('')+'</ol>';
 }
-function cartWaterfall(cart,path,compact=false){
+function cartWaterfall(cart,path,compact=false,showLabels=true){
   var fitValues=[cart.fit_baseline,...path.conditions.map(step=>step.fit_value)];
   var values=[...fitValues,path.later.observed];
   var missing=!Number.isFinite(cart.fit_baseline)?'The fit baseline is missing.'
     :!path.conditions.every(step=>Number.isFinite(step.fit_value))?'One or more fitted steps are missing.'
     :!Number.isFinite(path.later.observed)?'The historical check result is missing.':'';
-  if(missing)return '<p><strong>Chart unavailable.</strong> '+esc(missing)+'</p>'+cartPeriodTable(path);
+  if(missing)return cartPeriodTable(path);
   var comparable=[cart.fit_baseline,...cart.paths.flatMap(item=>[...item.conditions.map(step=>step.fit_value),item.later.observed])]
     .filter(Number.isFinite);
   if(Number.isFinite(cart.target))comparable.push(cart.target);
   var low=Math.min(...comparable),high=Math.max(...comparable);
-  var width=640,height=compact?112:150,gutter=Number.isFinite(cart.target)?horizontalTargetGutter(cart.target):0;
-  var edge=width-gutter,slot=edge/values.length,inset=' style="padding-inline-end:'+(100*gutter/width)+'%"';
-  var x=index=>slot*(index+.5);
+  var width=640,height=compact?112:150,gutter=showLabels&&Number.isFinite(cart.target)?horizontalTargetGutter(cart.target):0;
+  var left=36,edge=width-gutter,slot=(edge-left)/values.length,inset=' style="padding-inline:'+(100*left/width)+'% '+(100*gutter/width)+'%"';
+  var x=index=>left+slot*(index+.5);
   var y=value=>high===low?height/2:height-15-(height-30)*(value-low)/(high-low);
-  var graph=Number.isFinite(cart.target)?'<line class="gc-target" x1="0" x2="'+edge+'" y1="'+y(cart.target)+'" y2="'+y(cart.target)+'"/>'+horizontalTargetTag(cart.target,edge,y(cart.target),edge):'';
+  const rail=scaleArrowVertices(15,height-15,15,15,16,9.5,14.5).map(([x,y])=>x+','+y).join(' ');
+  var graph='<polygon class="g-cart-scale" fill="var(--slate-400)" points="'+rail+'"/>'
+    +(Number.isFinite(cart.target)?'<line class="gc-target" x1="'+left+'" x2="'+edge+'" y1="'+y(cart.target)+'" y2="'+y(cart.target)+'"/>'+(showLabels?horizontalTargetTag(cart.target,edge,y(cart.target),edge):''):'');
   graph+='<line class="gc-line" x1="'+(x(0)-slot*.28)+'" x2="'+(x(0)+slot*.28)+'" y1="'+y(fitValues[0])+'" y2="'+y(fitValues[0])+'"/>';
   for(var i=1;i<fitValues.length;i++){
     var start=y(fitValues[i-1]),end=y(fitValues[i]),barLeft=x(i)-slot*.28;
@@ -6412,14 +7475,12 @@ function cartWaterfall(cart,path,compact=false){
   return '<div class="scroll" tabindex="0" aria-label="Historical path waterfall"><figure class="g-cart-stage'+(compact?' g-cart-compact':'')
     +'" style="margin:0;--cart-columns:'+values.length+';--cart-steps:'+path.conditions.length+'">'
     +'<div class="g-cart-labels"'+inset+'><strong>Fit baseline</strong><ol aria-label="Path conditions">'+path.conditions.map(function(step){
-      var label=cart.features[step.feature].label;
-      if(compact)return '<li><strong title="'+esc(label)+'">'+esc(label.length>22?label.slice(0,20)+'…':label)+'</strong></li>';
+      var label=relationshipMeasureLabel(cart.features[step.feature]);
       return '<li><strong>'+esc(label)+'</strong><span>'+esc(cartCondition(cart,step))+'</span></li>';
     }).join('')+'</ol><strong>Historical check</strong></div>'
     +'<svg class="g-cart-plot" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none" aria-hidden="true">'+graph+'</svg>'
-    +'<div class="g-cart-values"'+inset+'>'+values.map(value=>'<strong title="'+esc(fcValue(value))+'">'+esc(chartNumber(value))+'</strong>').join('')+'</div>'
-    +'<figcaption>'+esc(ML())+' by cumulative split. The diamond marks the observed result for the complete path on later dates.'
-    +(Number.isFinite(cart.target)?' The dashed line marks the applicable target.':'')+'</figcaption></figure></div>';
+    +'<div class="g-cart-values"'+inset+'>'+values.map(value=>'<strong tabindex="0"'+readingDetailAttributes(fcValue(value))+'>'+esc(chartNumber(value))+'</strong>').join('')+'</div>'
+    +'</figure></div>';
 }
 function cartPeriodTable(path){
   var fit=path.fit,later=path.later;
@@ -6431,22 +7492,22 @@ function cartPeriodTable(path){
 }
 function cartStepTable(cart,path){
   var rows=[['Fit baseline','',cart.fit_baseline],...path.conditions.map(step=>[
-    cart.features[step.feature].label,cartCondition(cart,step),step.fit_value]),['Historical check','Complete path',path.later.observed]];
+    relationshipMeasureLabel(cart.features[step.feature]),cartCondition(cart,step),step.fit_value]),['Historical check','Complete path',path.later.observed]];
   return '<div class="scroll" tabindex="0" aria-label="Path steps and values"><table><thead><tr><th scope="col">Step</th><th scope="col">Condition</th><th scope="col">'+esc(chartMetricAxis())+'</th></tr></thead><tbody>'
     +rows.map(([step,condition,value])=>'<tr><th scope="row">'+esc(step)+'</th><td>'+esc(condition)+'</td><td>'+esc(Number.isFinite(value)?fcValue(value):'Unavailable')+'</td></tr>').join('')
     +'</tbody></table></div>';
 }
 function cartPath(cart,id,tableMode){
   var path=cart.paths.find(item=>String(item.id)===id)||cart.paths[0];
+  var pathLabel='Path '+(cart.paths.indexOf(path)+1);
   var target=!Number.isFinite(cart.target)?'No single applicable target for this report':
     (cart.target_rule==="at_or_below"?'At or below ':cart.target_rule==="at_or_above"?'At or above ':'')+fcValue(cart.target);
   var attainment=path.later.target_met===undefined?'':(path.later.target_met?'. The historical check met this target.':'. The historical check missed this target.');
   var facts='<h4>Facts</h4><p>'+esc(cart.later_dates.join(' to ')+' · '+n0(path.later.cells)+' agent work cells · '
     +n0(path.later.observations)+' '+gCountLabel().toLowerCase()+'.')+'</p><p>'+esc(target+attainment)+'</p>';
-  var answer=Number.isFinite(path.later.observed)?'During the historical check, this profile recorded '+fcValue(path.later.observed)+'.'
-    :'The historical check result is unavailable for this profile.';
-  return gSlideResult(gSlideTakeaway(answer,facts),tableMode?cartPeriodTable(path):cartWaterfall(cart,path,true))
-    +'<button type="button" class="g-linkbtn" data-chapter="g-cart-evidence-'+path.id+'">See this path in Evidence</button>';
+  var answer=Number.isFinite(path.later.observed)?pathLabel+' recorded '+fcValue(path.later.observed)+' during the historical check.'
+    :'The historical check result is unavailable for '+pathLabel+'.';
+  return gSlideResult(gSlideTakeaway(answer,facts),tableMode?cartPeriodTable(path):cartWaterfall(cart,path,true,chartLabelsShown(observedState(xR()),'cart')));
 }
 function selectCartPath(R,id){
   var cart=R?.insights?.cart_profiles,selection=document.getElementById("g-cart-selection");
@@ -6465,7 +7526,7 @@ function cartProfiles(R){
   var body=cart.paths.length?'<p>'+n0(cart.paths.length)+' of '+n0(cart.terminal_count)+' paths have enough coverage in both historical periods. '
     +'Fit period '+esc(cart.fit_dates.join(' to '))+' · Historical check period '+esc(cart.later_dates.join(' to '))+'.</p>'
     +'<div class="g-observed-filters">'+observedSelect("g-cart-path","Terminal path",cart.paths.map((path,index)=>[String(path.id),"Path "+(index+1)]),selection)
-    +reportChartControls("cart",observedState(R))+'</div>'
+    +reportChartControls("cart",observedState(R),true,observedState(R).cartView!=='table'&&Number.isFinite(cart.target))+'</div>'
     +'<div id="g-cart-selection" aria-live="polite">'+cartPath(cart,selection,observedState(R).cartView==="table")+'</div>'
     :gSlideTakeaway(cart.reason)+'<button type="button" class="g-linkbtn" data-chapter="g-cart-evidence">See profile eligibility in Evidence</button>';
   return '<section id="g-cart-profiles" class="g-chart-container-box" aria-labelledby="g-cart-title"><h3 id="g-cart-title">Historical CART performance profiles</h3>'
@@ -6476,7 +7537,7 @@ function cartEvidence(cart){
   var dates=cart.fit_dates?'<p>Fit period '+esc(cart.fit_dates.join(' to '))+'. Historical check period '+esc(cart.later_dates.join(' to '))+'.</p>':'';
   var features=cart.features.length?'<div class="scroll"><table><thead><tr><th scope="col">Input</th><th scope="col">Source and origin</th>'
     +'<th scope="col">Role</th><th scope="col">Available</th><th scope="col">Work cells without a value</th></tr></thead><tbody>'
-    +cart.features.map(item=>'<tr><th scope="row">'+esc(item.label)+' ('+esc(item.unit)+')</th><td>'+esc(item.source+' · '+item.origin+(item.column?' · '+item.column:''))+'</td><td>'
+    +cart.features.map(item=>'<tr><th scope="row">'+esc(relationshipMeasureTitle(item))+'</th><td>'+esc(item.source+' · '+item.origin+(item.column?' · '+item.column:''))+'</td><td>'
       +esc(item.role)+'</td><td>'+esc(item.availability)+'</td><td>'+n0(item.missing)+'</td></tr>').join('')+'</tbody></table></div>':'';
   var paths=cart.paths.length?'<div class="scroll"><table><caption>Eligible terminal paths</caption><thead><tr><th>Path</th><th>Factor count</th><th>Historical check '+esc(ML())+'</th></tr></thead><tbody>'
     +cart.paths.map((path,index)=>'<tr><th scope="row">Path '+(index+1)+'</th><td>'+n0(path.conditions.length)+'</td><td>'+(Number.isFinite(path.later.observed)?esc(fcValue(path.later.observed)):'Unavailable')+'</td></tr>').join('')
@@ -6495,19 +7556,17 @@ function cartEvidence(cart){
 function gCh3(R){
   var I=R&&R.insights;
   if(!I)return gArt("chapter-factors",2,"Performance Factors","No group comparisons were tested for this selection.",'<p>See observed results by Line of Business and contact driver in What Happened.</p>',xb("Performance factors","na"));
-  var legacy=S.page==="full-insights"||!Array.isArray(R.report_panels);
-  var groups=legacy?insSegments(R):"",cohorts=legacy?insCohorts(I,R):"",mix=gShowsPanel(R,"period-change")?insMix(I,R):"";
+  var groups=gShowsPanel(R,"group-vs-rest")?insSegments(R):"";
+  var cohorts=gShowsPanel(R,"agent-cohorts")?insCohorts(I,R):"",mix=gShowsPanel(R,"period-change")?insMix(I,R):"";
   var relationships=gShowsPanel(R,"relationships");
   var body=gQuestionSlide("g-slide-relationships","Which measures moved with weekly "+ml()+"?",relationships?metricRelationships(R):"")
-    +gQuestionSlide('g-factor-comparisons','How did each group compare with the rest on shared work?',groups?'<p>Compare the observed differences where groups handled similar work.</p>'
-      +'<button type="button" class="g-linkbtn" data-chapter="g-evidence-comparisons">See comparison checks in Evidence</button>'
-      +'<details open class="g-values" id="g-factor-groups"><summary>Compare groups</summary>'+groups+'</details>':'')
-    +gQuestionSlide('g-factor-direct-gaps','What gaps showed up between specific groups?',legacy?directGapPanel(R):'')
-    +gQuestionSlide('g-factor-agent-groups','How did ranked agent cohorts compare?',cohorts?'<details open class="g-values" id="g-factor-cohorts"><summary>Explore agent groups</summary>'
-      +''+cohorts+'</details>':'')
+    +gQuestionSlide('g-factor-comparisons','How did each group compare with the rest on shared work?',groups)
+    +gQuestionSlide('g-factor-direct-gaps','What gaps showed up between specific groups?',gShowsPanel(R,"group-pair-gaps")?directGapPanel(R):'')
+    +gQuestionSlide('g-factor-agent-groups','How did ranked agent cohorts compare?',cohorts)
     +gQuestionSlide('g-factor-period-change','What contributed to the change between periods?',mix?''+mix:'')
-    +gQuestionSlide('g-slide-contact-performance','Which contact types have higher or lower '+ml()+'?',gShowsPanel(R,"contact-performance")?gContactPerformance(R):'')
-    +gQuestionSlide('g-factor-driver-impact','Which contact drivers had the largest volume-weighted gaps?',gShowsPanel(R,'driver-impact')?insContactDriverImpact(I.contact_driver_impact,R):'')
+    +gQuestionSlide('g-factor-driver-impact',contactSlideViews(R)[0]?.[0]==='chart'
+      ?'Which contact types have higher or lower '+ml()+'?'
+      :'Which contact drivers had the largest volume-weighted gaps?',gContactSlide(R))
     +gQuestionSlide('g-factor-constraints','Which controllable constraints were recorded most often?',gShowsPanel(R,'constraints')?insConstraints(I,R):'')
     +gQuestionSlide('g-factor-shortfalls','Which components accounted for the largest shortfalls?',gShowsPanel(R,'shortfalls')?insComponents(I,R):'')
     +gQuestionSlide('g-slide-component-movement','How did components change between the selected periods?',gShowsPanel(R,"component-movement")?componentMovement(R):"")
@@ -6516,14 +7575,40 @@ function gCh3(R){
   if(!body)body='<p>The selected questions have no available results in this scope. See Evidence for coverage.</p>';
   return gArt("chapter-factors",2,"Performance Factors","Compare groups, contact drivers and measures linked with "+ml()+".",body,xb("Performance factors","calc"));
 }
-function scenarioGlidepath(s,R){
+function scenarioComparison(s){
+  if(!Number.isFinite(s.baseline)||!Number.isFinite(s.after))return '';
+  const marks=[['Observed baseline',s.baseline,'var(--slate-700)'],['Modeled endpoint',s.after,'var(--aegean-700)']];
+  if(Number.isFinite(s.target))marks.push(['Target',s.target,'var(--accent)']);
+  const values=marks.map(([,value])=>value),low=Math.min(...values),high=Math.max(...values);
+  const left=178,right=582,bottom=marks.length*34+8;
+  const scale=Math.max(Math.abs(low),Math.abs(high),1),lo=low/scale,hi=high/scale;
+  const x=value=>low===high?(left+right)/2:left+14+(right-left-28)*((value/scale-lo)/(hi-lo));
+  const y=index=>22+index*34;
+  const chartTicks=(low===high?[low]:[low,(lo+(hi-lo)/2)*scale,high]).map(value=>{
+    const at=x(value);
+    return '<line class="gc-grid" x1="'+at+'" x2="'+at+'" y1="6" y2="'+bottom+'"/>'+runDateTick(at,bottom,chartNumber(value));
+  }).join('');
+  const points=marks.map(([label,value,color],index)=>{
+    const cy=y(index),cx=x(value);
+    return '<text x="'+(left-10)+'" y="'+(cy+4)+'" text-anchor="end">'+label+'</text>'
+      +'<circle class="g-scenario-comparison-mark" cx="'+cx+'" cy="'+cy+'" r="5" fill="'+color+'" role="img" tabindex="0"'
+      +readingDetailAttributes(label+' · '+fcValue(value))+'/>';
+  }).join('');
+  const rail=scaleArrowVertices(left,right,15,15,bottom+38,9.5,14.5).map(([a,b])=>b+','+a).join(' ');
+  return '<figure class="g-insights-plot-frame"><svg class="g-chart" viewBox="0 0 610 '+(bottom+69)+'" role="group" aria-label="Scenario comparison for '+esc(ml())+'">'
+    +chartTicks+'<path class="g-run-axis" d="M'+left+' '+bottom+'H'+right+'"/>'
+    +'<line class="g-scenario-transition" x1="'+x(s.baseline)+'" y1="'+y(0)+'" x2="'+x(s.after)+'" y2="'+y(1)+'" stroke="var(--aegean-700)"/>'
+    +points+'<polygon fill="var(--slate-400)" points="'+rail+'"/><text x="'+((left+right)/2)+'" y="'+(bottom+63)
+    +'" text-anchor="middle">'+esc(ML())+'</text></svg></figure>';
+}
+function scenarioGlidepath(s,showLabels){
   var weeks=(s.glidepath||{}).weeks;
   if(!weeks||!weeks.length)return '';
   var points=[{week:0,value:s.baseline}].concat(weeks),last=weeks[weeks.length-1];
   var references=[s.baseline,last.value,s.target].filter(Number.isFinite);
   var min=Math.min(...references),max=Math.max(...references),pad=Math.max((max-min)*.12,Number.EPSILON);
   var lo=min-pad,hi=max+pad;
-  var left=76,right=640-horizontalTargetGutter(s.target),top=18,bottom=120;
+  var left=76,right=640-horizontalTargetGutter(showLabels?s.target:null),top=18,bottom=120;
   function x(week){return left+(right-left)*week/last.week;}
   function y(value){return hi===lo?(top+bottom)/2:bottom-(bottom-top)*(value-lo)/(hi-lo);}
   var heading='Illustrative '+last.week+'-week glidepath';
@@ -6531,15 +7616,17 @@ function scenarioGlidepath(s,R){
   var line=points.map(function(p){return x(p.week)+','+y(p.value);}).join(' ');
   var markers=points.map(function(p){
     var label=p.week?'Week '+p.week:'Baseline';
-    return '<circle cx="'+x(p.week)+'" cy="'+y(p.value)+'" r="3.5" fill="var(--accent)"><title>'+esc(label+': '+fcValue(p.value))+'</title></circle>'
-      +runDateTick(x(p.week),bottom,label);
+    return '<circle role="img" tabindex="0"'+readingDetailAttributes(label+' · '+fcValue(p.value))+' cx="'+x(p.week)+'" cy="'+y(p.value)+'" r="3.5" fill="var(--accent)"/>'
+      +runDateTick(x(p.week),bottom,label,p.week===last.week?'end':'middle');
   }).join('');
-  return '<div><div class="g-chart-head"><strong>'+heading+'</strong><span>Equal improvement each week</span></div>'
-    +'<svg class="g-chart" viewBox="0 0 640 162" role="img" aria-label="'+esc(heading+' for '+ml())+'">'+ticks
+  var rail=scaleArrowVertices(top,bottom,12,12,35,4,9).map(pair=>pair.join(',')).join(' ');
+  return '<figure class="g-insights-plot-frame"><div class="g-chart-head"><strong>'+heading+'</strong></div>'
+    +'<svg class="g-chart" viewBox="0 0 640 162" role="group" aria-label="'+esc(heading+' for '+ml())+'">'+ticks
     +'<path class="g-run-axis" d="M'+left+' '+top+'V'+bottom+'H'+right+'"/>'
+    +'<polygon fill="var(--slate-400)" points="'+rail+'"/>'
     +'<text class="g-run-tick" transform="translate(14 '+((top+bottom)/2)+') rotate(-90)" text-anchor="middle">'+esc(ML())+'</text>'
-    +(Number.isFinite(s.target)?'<line class="gc-target" x1="'+left+'" x2="'+right+'" y1="'+y(s.target)+'" y2="'+y(s.target)+'"/>'+horizontalTargetTag(s.target,right,y(s.target),right):'')
-    +'<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" points="'+line+'"/>'+markers+'</svg></div>';
+    +(Number.isFinite(s.target)?'<line class="gc-target" x1="'+left+'" x2="'+right+'" y1="'+y(s.target)+'" y2="'+y(s.target)+'"/>'+(showLabels?horizontalTargetTag(s.target,right,y(s.target),right):''):'')
+    +'<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4" points="'+line+'"/>'+markers+'</svg></figure>';
 }
 function insScenario(I,R,evidence=false){var s=I.scenario;if(!s||!I.constraints)return '';
   if(s.blocked){
@@ -6551,16 +7638,22 @@ function insScenario(I,R,evidence=false){var s=I.scenario;if(!s||!I.constraints)
     return evidence?'<h3>Conditional improvement scenario</h3><p>'+esc(reason)+'</p>'
       :gSlideTakeaway('Estimated improvement is unavailable.','<h4>Facts</h4><p>'+esc(reason)+'</p>');
   }
-  var adoption=Math.round(s.adoption*100)+'%',tgt=fcValue(s.target),glidepath=scenarioGlidepath(s,R);
+  var state=observedState(R);
+  var adoption=Math.round(s.adoption*100)+'%',tgt=Number.isFinite(s.target)?fcValue(s.target):'';
+  var glidepath=scenarioGlidepath(s,chartLabelsShown(state,'scenario'));
   var target=s.baseline_target_met===true?'The observed baseline already meets the '+tgt+' target.'
     :s.target_met===true?'The scenario meets the '+tgt+' target.':s.target_met===false?'The scenario falls short of the '+tgt+' target.':'';
   var nextStep=s.target_beyond_modeled_lift===true?'Review remaining constraints and involve the client or other parties who can help resolve those outside the team’s control.':'';
   if(s.target_met===false&&Number.isFinite(s.adoption_to_meet_target))target+=' The scenario reaches it at about '+Math.round(s.adoption_to_meet_target*100)+'% adoption.';
   if(s.target_beyond_modeled_lift===true)target+=' Required adoption rate: more than 100%.';
-  var state=observedState(R);
-  var table='<div class="scroll"><table><thead><tr><th>Week</th><th>'+esc(chartMetricAxis())+'</th></tr></thead><tbody>'
-    +[{week:0,value:s.baseline},...(s.glidepath?.weeks||[])].map(row=>'<tr><th scope="row">'+(row.week||'Observed baseline')+'</th><td>'+esc(fcValue(row.value))+'</td></tr>').join('')+'</tbody></table></div>';
-  var sizing='If the uploaded counts describe the baseline, the scenario allocates improvement room by controllable occurrence share and applies '+adoption+' adoption. The eight-week illustration spreads the modeled change evenly.';
+  var readings=[['Observed baseline',s.baseline],
+    ...(glidepath?s.glidepath.weeks.map(row=>['Week '+row.week,row.value]):[['Modeled endpoint',s.after]]),
+    ...(Number.isFinite(s.target)?[['Target',s.target]]:[])];
+  var table='<div class="scroll"><table><thead><tr><th>Reading</th><th>'+esc(chartMetricAxis())+'</th></tr></thead><tbody>'
+    +readings.map(([label,value])=>'<tr><th scope="row">'+label+'</th><td>'+esc(relationshipReading(value/durationFactor(),21)
+      +' '+durationUnitSymbol())+'</td></tr>').join('')+'</tbody></table></div>';
+  var sizing='If the uploaded counts describe the baseline, the scenario allocates improvement by controllable occurrence share.'
+    +(glidepath?' The eight-week illustration spreads the modeled change evenly.':'');
   var incomplete=s.delivery_status==="incomplete";
   var answer=incomplete
     ?(s.total_lift>0?'The deliverable recommendations provide a partial modeled change of '+insDifferenceSize(s.total_lift)+'.'
@@ -6568,17 +7661,19 @@ function insScenario(I,R,evidence=false){var s=I.scenario;if(!s||!I.constraints)
     :s.total_lift>0
     ?'At '+adoption+' adoption, modeled '+ml()+' is '+fcValue(s.after)+' from an observed baseline of '+fcValue(s.baseline)+'.'
     :'The model estimates zero improvement at '+adoption+' adoption.';
-  var facts='<p>'+esc(sizing)+'</p>'+(target?'<p>'+esc(target)+'</p>':'')
+  var facts=(incomplete?'<p>Adoption '+esc(adoption)+'.</p>':'')+'<p>'+esc(sizing)+'</p>'+(target?'<p>'+esc(target)+'</p>':'')
     +(incomplete?'<p>Some required actions are absent from the selected recommendations. Allocated shares held out of the deliverable subtotal: '
       +esc(insDifferenceSize(s.withheld_lift))+'.</p>':'')
-    +(s.total_lift>0?'<p>Conditional change '+esc(insSignedGap(s.after-s.baseline))+'.</p>':'')
+    +(Number.isFinite(s.after)&&Number.isFinite(s.baseline)?'<p>Modeled change '+esc(insSignedGap(s.after-s.baseline))+'.</p>':'')
     +(s.target_met===false?'<p>Remaining gap '+esc(insDifferenceSize(s.after-s.target))+'.</p>':'')
     +(nextStep?'<h4>Next step</h4><p>'+esc(nextStep)+'</p>':'');
   if(evidence)return '<h3>Conditional improvement scenario</h3><p>'+esc(answer)+'</p>'+facts+table;
+  var comparison=scenarioComparison(s);
+  var visual=state.scenarioView==="table"?table:state.scenarioView==="glidepath"?glidepath:comparison;
   return '<section id="g-scenario-panel" class="g-chart-container-box g-help-scenario" aria-labelledby="g-help-scenario-title">'
-   +(glidepath?'<div class="g-observed-filters">'+reportChartControls("scenario",state)+'</div>':'')
+   +(comparison?'<div class="g-observed-filters">'+reportChartControls("scenario",state,true,state.scenarioView==='glidepath'&&Number.isFinite(s.target))+'</div>':'')
    +gSlideResult(gSlideTakeaway(answer,'<h4>Facts</h4>'+facts),
-    '<h3 id="g-help-scenario-title">Conditional improvement scenario</h3>'+(glidepath?(state.scenarioView==="table"?table:glidepath):'<p>No improvement glidepath is available.</p>'))+'</section>';
+    (visual?'<h3 id="g-help-scenario-title">Conditional improvement scenario</h3>'+visual:''))+'</section>';
 }
 function insActionTitle(c){
   return c.title||'Review '+(c.lever||c.category).toLowerCase();
@@ -6588,6 +7683,7 @@ var ACTION_CATEGORY_STYLES={"Human performance":"people","Process and knowledge"
   "Workforce management":"workforce","Client constraints":"client"};
 function actionLiftText(c,scenario){
   if(!Number.isFinite(c.lift))return c.lift_reason||'Conditional lift is unavailable for this action.';
+  if(c.delivery_reason)return 'The scenario total excludes this action’s allocated lift of '+insDifferenceSize(c.lift)+'.';
   if(c.lift===0)return 'The model allocates zero lift to this action.';
   return 'Conditional lift '+insDifferenceSize(c.lift)+(Number.isFinite(scenario?.adoption)?' at '+Math.round(scenario.adoption*100)+'% adoption': '')
     +', assuming the undated constraint counts cover the baseline.';
@@ -6595,16 +7691,14 @@ function actionLiftText(c,scenario){
 function actionFollowups(c){
   return c.also_review?.length?'<h5>Also review</h5><ul>'+c.also_review.map(item=>'<li>'+esc(item.text)+'</li>').join('')+'</ul>':'';
 }
-function insCard(c,index,scenario){
-  var pre=c.before_you_act?.length?'<p><strong>Before you act</strong> '+esc(c.before_you_act[0])+'</p>':'';
-  var lift='<p class="g-card-lift">'+esc(actionLiftText(c,scenario))+'</p>';
-  var shared=c.pool_allocations?.some(pool=>pool.actions>1)?'<p>Shares a constraint pool with other recommendations.</p>':'';
+function insCard(c,index,sharedSteps){
+  var pre=(c.before_you_act||[]).filter(step=>!sharedSteps.includes(step));
+  var statement=!c.delivery_reason&&Number.isFinite(c.lift)&&c.lift>0?c.text.replace(/[.!?]$/,'')+', with a conditional lift of '+insDifferenceSize(c.lift)+'.':c.text;
   var category=ACTION_CATEGORY_STYLES[c.category];
   return '<article class="x-card"'+(category?' data-action-category="'+category+'"':'')
-    +'><div class="g-action-card-main"><h4>'+esc(insActionTitle(c))+'</h4>'
-    +'<p class="muted">'+esc(c.category+' · '+insActionStatus(c))+'</p><p>'+esc(c.text)+'</p></div>'
-    +'<div class="g-action-card-details">'+lift+(c.delivery_reason?'<p>'+esc(c.delivery_reason)+'</p>':'')+shared+pre+actionFollowups(c)+'</div>'
-    +'<button type="button" class="g-linkbtn" data-chapter="g-action-evidence-'+index+'">View supporting Evidence</button></article>';
+    +'><h4>'+esc(insActionTitle(c))+'</h4><p class="muted">'+esc(insActionStatus(c))+'</p><p>'+esc(statement)+'</p>'
+    +(c.delivery_reason?'<p>'+esc(c.delivery_reason)+'</p>':'')+pre.map(step=>'<p>'+esc(step)+'</p>').join('')
+    +'<button type="button" class="g-linkbtn" data-action-evidence="'+index+'">View supporting Evidence</button></article>';
 }
 function insActionEvidence(c,index,scenario){
   var pre=(c.before_you_act||[]).length?'<p class="muted"><strong>Before you act</strong></p><ul>'+c.before_you_act.map(function(step){return '<li>'+esc(step)+'</li>';}).join('')+'</ul>':'';
@@ -6633,7 +7727,7 @@ function insActionEvidence(c,index,scenario){
     +details+'</details></article>';
 }
 function rankedActionSummary(I){
-  return (I.cards||[]).filter(card=>card.opportunity_score>0).slice(0,5);
+  return (I.cards||[]).filter(card=>card.opportunity_score>0&&!card.delivery_reason).slice(0,5);
 }
 function actionRecommendationEvidence(I){
   var selected=I.cards||[],overflow=I.other_recommendations||[];
@@ -6642,7 +7736,7 @@ function actionRecommendationEvidence(I){
   var context=Object.entries(I.action_context||{}).map(([role,value])=>{
     var label=role==='CV'?'Countervailing metric':'North-star metric';
     return '<li>'+esc(label+' · '+(value.metric?metricInfo(value.metric).label:'None defined')
-      +' · '+(Number.isFinite(value.coefficient)?'weekly correlation '+componentStat(value.coefficient)+' from '
+      +' · '+(Number.isFinite(value.coefficient)?'weekly correlation '+correlationReading(value.coefficient,value.strength)+' from '
         +n0(value.weeks)+' paired weeks'+(value.source?' in '+value.source:''):'correlation unavailable ('+value.status.replaceAll('_',' ')+')')
       +' · expected '+value.expected_sign+' sign · '+n0(value.points)+' urgency points')+'</li>';
   }).join('');
@@ -6655,25 +7749,38 @@ function actionRecommendationEvidence(I){
     +(overflow.length?'<h4>Other recommendations</h4>'+overflow.map((card,index)=>insActionEvidence(card,selected.length+index,I.scenario)).join(''):'')
     +((routeNotes||dispositions)?'<details><summary>Combination and candidate checks</summary><ul>'+routeNotes+dispositions+'</ul></details>':'');
 }
-function externalPriorityPanel(I,evidence=false){
+function externalPriorityPanel(I,R,evidence=false){
   var result=I.external_potential,rows=result?.priorities;
   if(!result?.total_occurrences)return '';
-  var scope=displayNumber(result.total_occurrences,0,6)+' recorded uncontrollable occurrences in the uploaded account counts. '
-    +'If those undated counts cover the baseline, this reporting scenario uses '+Math.round(result.adoption*100)
-    +'% adoption and allocates the same improvement room as the internal scenario. Adding the totals would double-count that room.';
+  var scope=displayNumber(result.total_occurrences,0,6)+' uncontrollable occurrences were recorded for this account. The counts have no dates or contact types.';
+  var premise='If the counts cover the baseline, estimated external potential uses '+Math.round(result.adoption*100)
+    +'% adoption. Combining it with the internal scenario would count the same improvement room twice.';
   var total=Number.isFinite(result.total_potential)?insDifferenceSize(result.total_potential):'Unavailable';
-  var table='<div class="scroll"><table><thead><tr><th>Rank</th><th>Recorded issue</th><th>Occurrences</th><th>Share</th><th>Intangible external potential</th></tr></thead><tbody>'
-    +rows.map(row=>'<tr><td>'+n0(row.rank)+'</td><th scope="row">'+esc(row.title)+'</th><td>'+displayNumber(row.count,0,6)+'</td><td>'
-      +percentNumber(row.share*100)+'%</td><td>'+(Number.isFinite(row.lift)?esc(insDifferenceSize(row.lift)):'Unavailable')+'</td></tr>').join('')+'</tbody></table></div>';
-  var facts='<h4>Facts</h4><p>'+esc(scope)+'</p><p>Total intangible external potential '+esc(total)+'.</p>';
+  const priorities=new Map(rows.map(row=>[JSON.stringify([row.category,row.title]),row]));
+  let running=0;
+  const recorded=(result.pool_ledger||[]).map((row,index,ledger)=>{
+    running+=row.count;
+    const priority=priorities.get(JSON.stringify([row.category,row.label]));
+    const cumulative=index===ledger.length-1?1:Math.min(1,running/result.total_occurrences);
+    return {...row,key:row.category+' · '+row.label,cumulative,vital_few:!!priority,priority};
+  });
+  const unclassified=recorded.filter(row=>row.unclassified).reduce((count,row)=>count+row.count,0);
+  var table='<div class="scroll" tabindex="0" aria-label="Recorded external priorities"><table><thead><tr><th>Recorded issue</th><th>Category</th><th>Occurrences</th><th>Share</th><th>Cumulative</th><th>External potential</th><th>Status</th></tr></thead><tbody>'
+    +recorded.map(row=>'<tr><th scope="row">'+esc(row.label)+'</th><td>'+esc(row.category)+'</td><td>'+relationshipReading(row.count,21)+'</td><td>'
+      +relationshipReading(row.share*100,21)+'%</td><td>'+relationshipReading(row.cumulative*100,21)+'%</td><td>'
+      +(Number.isFinite(row.priority?.lift)?esc(insDifferenceSize(row.priority.lift)):'—')+'</td><td>'
+      +(row.unclassified?'Needs classification':row.priority?'Priority':'Outside the priority set')+'</td></tr>').join('')+'</tbody></table></div>';
+  var facts='<h4>Facts</h4><p>'+esc(scope)+'</p>'+(unclassified?'<p>'+relationshipReading(unclassified,21)+' occurrences were unclassified.</p>':'')
+    +'<p>Total intangible external potential '+esc(total)+'. '+esc(premise)+'</p>';
   var answer=rows.length?rows[0].title+' ranks first among recorded priorities for external involvement.'
     :'No classified constraint qualifies as a priority for external involvement.';
-  var ledger=evidence?'<details><summary>All uncontrollable labels in the denominator</summary><ul>'
-    +(result.pool_ledger||[]).map(row=>'<li>'+esc(row.label+' · '+displayNumber(row.count,0,6)+' occurrences · '+percentNumber(row.share*100)
-      +'% · '+(row.priority?'Priority':'Outside the 80% priority set')+(row.unclassified?' · Needs classification':''))+'</li>').join('')+'</ul></details>':'';
-  return evidence?'<h3>External priorities</h3><p>'+esc(answer)+'</p>'+facts+(rows.length?table:'')+ledger
-    :rows.length?gSlideResult(gSlideTakeaway(answer,facts+gNextSteps(rows.map(row=>row.category+' · '+row.title),
-      'Confirm which baseline dates the recorded issue counts cover before raising each issue with external owners.'),{labels:rows.flatMap(row=>[row.category,row.title])}),table):gSlideTakeaway(answer,facts);
+  if(evidence)return '<h3>External priorities</h3><p>'+esc(answer)+'</p>'+facts+table;
+  const state=observedState(R);
+  return '<section id="g-external-priorities" class="g-chart-container-box"><div class="g-observed-filters">'+reportChartControls('external',state)+'</div>'
+    +gSlideResult(gSlideTakeaway(answer,facts+gNextSteps(rows.map(row=>row.category+' · '+row.title),
+      'Confirm which baseline dates the recorded issue counts cover before raising each issue with external owners.'),{labels:rows.flatMap(row=>[row.category,row.title])}),
+      '<h3 class="g-insights-chart-title">Uncontrollable occurrences by label</h3>'+(state.externalView==='table'?table:
+        paretoChart(recorded,'Uncontrollable occurrences','Share of recorded uncontrollable occurrences (%)','Priorities for external involvement')))+'</section>';
 }
 function gCh4(R){
   var I=R&&R.insights;
@@ -6681,21 +7788,33 @@ function gCh4(R){
   var cards=I.cards||[];
   var priority=rankedActionSummary(I)[0];
   var categoryTotals=Object.entries(I.category_lift||{});
-  var actions=cards.length?'<section class="g-report-card" id="g-help-actions" aria-label="Recommended action cards">'+gSlideTakeaway(priority
+  var commonSteps=cards.length>1?[...new Set(cards[0].before_you_act||[])].filter(step=>cards.every(card=>card.before_you_act?.includes(step))):[];
+  var actionCategories=[...new Set(cards.map(card=>card.category))].map(name=>{
+    var lift=categoryTotals.find(([category])=>category===name)?.[1];
+    return ['category',name+(Number.isFinite(lift)?' · '+insDifferenceSize(lift):''),'<span class="g-action-category-key" aria-hidden="true" data-action-category="'+esc(ACTION_CATEGORY_STYLES[name]||'')+'"></span>'];
+  });
+  var priorityFacts=(priority?.pool_allocations||[]).map(pool=>pool.level2+' accounted for '+percentNumber(pool.share*100)
+    +'% of recorded controllable occurrences.');
+  if(priority?.worsening_available)priorityFacts.push(ML()+' was '+fcValue(priority.first_half)+' in the first calendar half and '
+    +fcValue(priority.second_half)+' in the second.');
+  var adoption=I.scenario?.adoption;
+  var actionFacts=(priorityFacts.length||Number.isFinite(adoption)?'<h4>Facts</h4>':'')
+    +(priorityFacts.length?'<ul>'+priorityFacts.map(fact=>'<li>'+esc(fact)+'</li>').join('')+'</ul>':'')
+    +(Number.isFinite(adoption)?'<p class="g-action-assumption">Conditional lift at '+Math.round(adoption*100)+'% adoption, assuming recorded counts cover the baseline.</p>':'')
+    +(commonSteps.length?'<h4>Before you act</h4><ul>'+commonSteps.map(step=>'<li>'+esc(step)+'</li>').join('')+'</ul>':'');
+  var visual=chartLegend(actionCategories)
+    +'<div class="g-help-actions">'+cards.map((c,index)=>insCard(c,index,commonSteps)).join('')+'</div>';
+  var actions=cards.length?'<section class="g-report-card" id="g-help-actions" aria-label="Recommended action cards">'+gSlideResult(gSlideTakeaway(priority
     ?insActionTitle(priority)+' is the highest-scored recommendation at the applied adoption rate.'
     :'Review the evidence behind the eligible recommendations. None has a positive, available priority score.',
-    categoryTotals.length?'<h4>Conditional lift by category</h4><ul>'+categoryTotals.map(([name,lift])=>'<li>'
-      +'<span class="g-action-category-key" aria-hidden="true" data-action-category="'+esc(ACTION_CATEGORY_STYLES[name]||'')+'"></span>'
-      +esc(name+' · '+insDifferenceSize(lift))+'</li>').join('')+'</ul>':'',
-    {labels:[priority&&insActionTitle(priority),...categoryTotals.map(([name])=>name)]})
-    +'<div class="g-help-actions">'+cards.map((c,index)=>insCard(c,index,I.scenario)).join('')+'</div></section>'
+    actionFacts,{labels:priority?[insActionTitle(priority)]:[]}),visual)+'</section>'
     :gSlideTakeaway('No playbook recommendations are available for this selection.');
   var factors=gHas(R,"factors")?'<button type="button" class="g-linkbtn" data-chapter="chapter-factors">Review the Performance Factors</button>':'';
   var scenario=gShowsPanel(R,"scenario")?insScenario(I,R):"";
   if(!scenario&&(S.page==="full-insights"||R.report_panels?.includes("scenario")))scenario=gSlideTakeaway('An improvement scenario needs a usable target gap and controllable constraints linked to actions.');
   var body=factors+gQuestionSlide("g-slide-scenario","What improvement does the scenario illustrate?",scenario)
     +gQuestionSlide("g-slide-actions","What operational areas should we improve in?",actions)
-    +gQuestionSlide("g-slide-external","Which issues need client or external involvement?",externalPriorityPanel(I));
+    +gQuestionSlide("g-slide-external","Which issues need client or external involvement?",externalPriorityPanel(I,R));
   return gArt("chapter-help",4,"What Could Help","Review the actions Athena selected from the playbook and any improvement the scenario illustrates.",body,xb("What could help","calc"));
 }
 function gCh5(R){
@@ -6707,7 +7826,9 @@ function gCh5(R){
   if(gHas(R,"help")&&I&&I.scenario&&!I.scenario.blocked)guide.push("Name the adoption rate when discussing the conditional improvement scenario.");
   var intro='<section aria-labelledby="g-presentation-guide"><h3 id="g-presentation-guide">How to present these results</h3><ul>'+guide.map(function(item){return '<li>'+esc(item)+'</li>';}).join("")+'</ul></section>';
   var files=gReportDatasets(R)?.length?'<details class="g-values"><summary>Data analyzed and source files</summary>'+dataSummaryHtml()+'</details>':'';
-  if(cv.any_set_aside)cards.push(["Set aside and held",n0(cv.set_aside_contacts_in_scope)+" contacts in scope were set aside or held."]);
+  if(cv.any_set_aside)cards.push(["Set aside and held",Number.isFinite(cv.set_aside_contacts_in_scope)
+    ?n0(cv.set_aside_contacts_in_scope)+" contacts in scope were set aside or held."
+    :"The number of contacts set aside or held in scope is unavailable."]);
   if(cv.unattributed_contacts>0)cards.push(["Contacts without an agent",n0(cv.unattributed_contacts)+" contacts have no agent. They count in account and Line of Business results but not in agent comparisons."]);
   if(cv.collapsed_copies_in_scope>0)cards.push(["Exact duplicates",n0(cv.collapsed_copies_in_scope)+" duplicate rows were counted once and remain traceable."]);
   if(R.configuration&&R.configuration.confirmed_by)cards.push(["Account definitions","Configuration confirmed by "+R.configuration.confirmed_by+"."]);
@@ -6718,47 +7839,44 @@ function gCh5(R){
     +reportCard("g-evidence-calculation",'<h3>Technical evidence</h3>'+files+xEvidence()+matchEvidence(R))
     +reportCard("g-trend-evidence",gReportViews(R).includes("time")&&gShowsPanel(R,"trend")?baselineDailyEvidence(R):'')
     +reportCard("g-recorded-events-evidence",hasRecordedEvents(R)&&gReportViews(R).includes("time")&&gShowsPanel(R,"recorded-events")?trendEvidence(R):'')
-    +reportCard("g-stability-evidence",showsStability(R)?stabilityEvidence(R):'')
-    +reportCard("g-volume-evidence",gReportViews(R).includes("time")&&Array.isArray(R.report_panels)&&gShowsPanel(R,"volume")?reportVolumeEvidence(R):'')
-    +reportCard("g-hourly-evidence",R.hourly_heatmap&&gShowsPanel(R,"hourly")?gHourlyHeatmap(R):'')
+    +reportCard("g-stability-evidence",(showsStability(R)||Number.isFinite(observedState(R).summaryIndicators?.rate))?stabilityEvidence(R):'')
+    +reportCard("g-volume-evidence",gReportViews(R).includes("time")&&gShowsPanel(R,"volume")?reportVolumeEvidence(R):'')
+    +reportCard("g-hourly-evidence",R.hourly_heatmap&&gShowsPanel(R,"hourly")?gHourlyHeatmap(R,true):'')
     +reportCard("g-box-evidence",gShowsPanel(R,"groups")?gReportGroups(R,true):'')
     +reportCard("g-histogram-evidence",gShowsPanel(R,"distribution")?gHistogram(R,true):'')
-    +reportCard("g-agents-evidence",S.page==="full-insights"||!Array.isArray(R.report_panels)?gAgentHeatmap(R,true):'')
-    +reportCard("g-gaps-evidence",gHas(R,"factors")&&(S.page==="full-insights"||!Array.isArray(R.report_panels))?insSegments(R,true):'')
+    +reportCard("g-agents-evidence",gShowsPanel(R,"agents")?gAgentHeatmap(R,true):'')
+    +reportCard("g-gaps-evidence",gHas(R,"factors")&&gShowsPanel(R,"group-vs-rest")?insSegments(R,true):'')
     +reportCard("g-cohorts-evidence",I&&gHas(R,"factors")?insCohorts(I,R,true):'')
-    +reportCard("g-direct-gaps-evidence",I&&gHas(R,"factors")?insPairwise(I,null,true):'')
+    +reportCard("g-direct-gaps-evidence",I?.pairwise&&gHas(R,"factors")?chartAppliedScope({},R)+insPairwise(I,null,true):'')
     +reportCard("g-mix-evidence",I&&gHas(R,"factors")&&gShowsPanel(R,"period-change")?insMix(I,R,true):'')
-    +reportCard("g-driver-evidence",I&&gHas(R,"factors")&&gShowsPanel(R,"driver-impact")?insContactDriverImpact(I.contact_driver_impact,R,true):'')
+    +reportCard("g-driver-evidence",gHas(R,"factors")&&contactSlideViews(R).some(([view])=>view==='impact')
+      ?insContactDriverImpact(I?.contact_driver_impact,R,true):'')
     +reportCard("g-constraints-evidence",I&&gHas(R,"factors")&&gShowsPanel(R,"constraints")?insConstraints(I,R,true):'')
     +reportCard("g-shortfalls-evidence",I&&gHas(R,"factors")&&gShowsPanel(R,"shortfalls")?insComponents(I,R,true):'')
     +reportCard("g-evidence-projection",gHas(R,"ahead")?fcEvidence(R):'')
-    +reportCard("g-contact-evidence",gHas(R,"factors")?gContactPerformance(R,true):'')
+    +reportCard("g-contact-evidence",gHas(R,"factors")&&contactSlideViews(R).some(([view])=>view==='chart')
+      ?gContactPerformance(R,true):'')
     +reportCard("g-scenario-evidence",I&&gHas(R,"help")?insScenario(I,R,true):'')
     +reportCard("g-evidence-comparisons",(I&&(gHas(R,"factors")||gHas(R,"help"))?insEvidence(I):'')+(gHas(R,"happened")?cldEvidence(I,gHas(R,"factors")):''))
-    +reportCard("g-evidence-relationships",I&&gHas(R,"factors")?metricRelationshipEvidence(I.metric_relationships):'')
-    +(I&&gHas(R,"factors")?componentMovementEvidence(R,I.component_movement)+componentLinkEvidence(I.component_links)+cartEvidence(I.cart_profiles):'')
+    +reportCard("g-evidence-relationships",I&&gHas(R,"factors")?metricRelationshipEvidence(I.metric_relationships,R):'')
+    +(I&&gHas(R,"factors")?componentMovementEvidence(R,I.component_movement)+componentLinkEvidence(I.component_links,R)+cartEvidence(I.cart_profiles):'')
     +reportCard("g-evidence-actions",I&&gHas(R,"help")?actionRecommendationEvidence(I):'')
-    +reportCard("g-external-evidence",I&&gHas(R,"help")?externalPriorityPanel(I,true):'');
+    +reportCard("g-external-evidence",I&&gHas(R,"help")?externalPriorityPanel(I,R,true):'');
   if(R.current_actions?.length){
     body+=reportCard("g-evidence-current-actions",'<h3>Recorded actions (D07)</h3><div class="scroll"><table><thead><tr><th scope="col">Action</th><th scope="col">Recorded owner</th><th scope="col">Start</th><th scope="col">End</th><th scope="col">Registry status at report cutoff</th></tr></thead><tbody>'
       +R.current_actions.map(a=>'<tr><th scope="row">'+esc(a.id+' · '+a.title)+'</th><td>'+esc(a.owner||'Unavailable')+'</td><td>'+esc(a.start)+'</td><td>'+esc(a.end||'Open date range')+'</td><td>'+esc(a.status)+'</td></tr>').join('')+'</tbody></table></div>');
   }
   return gArt("chapter-evidence",5,"Evidence and presentation guide","Use this chapter to check the data, methods, and limits behind the results.",body,srcAttr);
 }
-var G_EVIDENCE_DETAILS=[
-  ["g-volume-evidence","Busiest business dates","g-slide-daily","Handled contact counts by date. Use this table to locate periods of high workload."],
-  ["g-hourly-evidence","Day and hour grid","g-slide-daily","Eligible results by business date and local hour in the applied time scope."],
-  ["g-agents-evidence","Agent and group grid","g-slide-distribution","Agent and group values, with observation counts and source-specific measures."]
-];
 function gEvidenceSourceRoles(R,id){
   var state=observedState(R),I=R.insights;
   var roles={
     "g-slide-requirements":[["primary","Weighted KPI and effective-period comparisons"]],
     "g-slide-score-cutoff":[["primary","Eligible scores and cutoff results"]],
     "g-slide-volume":[["primary","Handled counts by business date"]],
-    "g-slide-contact-performance":[["primary","Handled counts and KPI by contact type"]],
+    "g-factor-driver-impact":[["primary","Handled counts, KPI and volume-weighted gaps by contact driver"]],
     "g-slide-group-totals":[["primary","KPI totals by group"]],
-    "g-slide-distribution":[["primary","Pooled agent results and cohort membership"]],
+    "g-slide-distribution":[["primary",I?.agent_histogram?"Pooled agent results and cohort membership":"Eligible source results and agent attribution"]],
     "g-factor-agent-groups":[["primary","Pooled agent values and cohort ranks"]],
     "g-factor-direct-gaps":[["primary","Observed group gaps and shared work mix"]],
     "g-factor-period-change":[["primary","KPI and work shares by period"]],
@@ -6778,9 +7896,13 @@ function gEvidenceSourceRoles(R,id){
       .concat(["team_lead","manager_name"].includes(agent.group.id)?[["D06","Roster grouping for the applied heatmap"]]:[]);
   }
   if(id==="g-slide-groups"){
-    var box=boxSelection(R,state);
-    if(box&&box.groups.length)return [["primary","Values for the applied measure"],
-      ...(!Object.hasOwn(OBSERVED_DIMENSIONS,box.dim)?[["D06","Roster grouping for the applied comparison"]]:[])];
+    if(!reportGroupScope(R).showGroups)return [];
+    var box=groupView(R);
+    if(box.ordered.length){
+      var recorded=box.dim==='team_lead'&&box.measure?.team_lead_source==='primary';
+      return [["primary",recorded?"Values and recorded Team lead assignments for the applied measure":"Values for the applied measure"],
+        ...(!recorded&&!Object.hasOwn(OBSERVED_DIMENSIONS,box.dim)?[["D06","Roster grouping for the applied comparison"]]:[])];
+    }
   }
   if(id==="g-factor-comparisons"){
     var factor=factorSelection(R,state);
@@ -6792,27 +7914,44 @@ function gEvidenceSourceRoles(R,id){
     return [[movement.source,"Component observations in the applied periods"],
       ...(movement.selection.group?[["D06","Team lead assignment for the applied selection"]]:[])];
   }
+  if(id==='g-slide-external'&&I?.external_potential?.total_occurrences)return [['D09','Recorded account counts behind the external priorities']];
+  if(id==='g-slide-actions'){
+    const sources=new Map();
+    for(const card of [...(I?.cards||[]),...(I?.other_recommendations||[])]){
+      const finding=card.finding||'';
+      if(finding.startsWith('constraint-')||card.pool_allocations?.length)sources.set('D09','Recorded constraints supporting linked actions');
+      if(finding.startsWith('component-')&&I.components)sources.set(I.components.kind==='qa'?'D04':'D03','Component results supporting linked actions');
+      if(['cohort-worst-quartile','mix-shift','trend-wrong-way'].includes(finding)||finding.startsWith('tension-')){
+        sources.set('primary','Observed results supporting linked actions');
+      }
+    }
+    return [...sources];
+  }
   return roles[id]||[];
 }
-function gRefreshEvidenceSources(section,R){
-  var datasets=gReportDatasets(R)||[],id=section.id.slice('evidence-'.length);
+function gQuestionSources(R,id){
+  var datasets=gReportDatasets(R)||[];
   var uses={
     "g-slide-relationships":["Weekly metric relationships"],"g-factor-driver-impact":["Contact driver impact"],
     "g-factor-constraints":["Constraint analysis"],"g-factor-shortfalls":["Component shortfalls"],
     "g-slide-component-relationships":["Weekly component relationships"],"g-slide-cart":["Historical CART profiles"],
     "g-slide-projection":["Forecast"]
   }[id]||[];
-  var roles=gEvidenceSourceRoles(R,id),sources=datasets.flatMap(dataset=>{
+  var roles=gEvidenceSourceRoles(R,id);
+  return datasets.flatMap(dataset=>{
     var names=(dataset.uses||[]).filter(use=>uses.includes(use));
     for(var [code,role] of roles){
       if(code===dataset.code||(code==='primary'&&dataset.primary))names.push(role);
     }
     return names.length?['<li>'+esc(dataset.code+' · '+dataset.file+' · '+names.join(', '))+'</li>']:[];
   });
+}
+function gRefreshEvidenceSources(section,R,contextual=false){
+  var sources=gQuestionSources(R,section.id.slice('evidence-'.length));
   var block=section.querySelector('.g-evidence-sources')||document.createElement('div');
   block.className='g-evidence-sources';
   block.hidden=!sources.length;
-  block.innerHTML=sources.length?'<strong>Sources and their roles</strong><ul>'+sources.join('')+'</ul>':'';
+  block.innerHTML=sources.length?'<strong>'+(contextual?'Sources for the current selection':'Sources and their roles')+'</strong><ul>'+sources.join('')+'</ul>':'';
   var heading=section.querySelector(':scope > .g-report-card > :is(h3,h4)');
   if(heading)heading.after(block);
   else section.querySelector('.g-evidence-thumbnail').after(block);
@@ -6828,8 +7967,8 @@ function gOrganizeEvidence(R,page){
     "g-slide-relationships":["g-evidence-relationships"],"g-factor-comparisons":["g-gaps-evidence","g-evidence-comparisons"],
     "g-slide-component-movement":["g-component-movement-evidence"],"g-slide-component-relationships":["g-component-relationship-evidence"],
     "g-slide-cart":["g-cart-evidence"],"g-slide-projection":["g-evidence-projection"],"g-slide-actions":["g-evidence-actions"],
-    "g-slide-contact-performance":["g-contact-evidence"],"g-factor-agent-groups":["g-cohorts-evidence"],"g-factor-direct-gaps":["g-direct-gaps-evidence"],
-    "g-factor-period-change":["g-mix-evidence"],"g-factor-driver-impact":["g-driver-evidence"],"g-factor-constraints":["g-constraints-evidence"],
+    "g-factor-agent-groups":["g-cohorts-evidence"],"g-factor-direct-gaps":["g-direct-gaps-evidence"],
+    "g-factor-period-change":["g-mix-evidence"],"g-factor-driver-impact":["g-driver-evidence","g-contact-evidence"],"g-factor-constraints":["g-constraints-evidence"],
     "g-factor-shortfalls":["g-shortfalls-evidence"],"g-slide-scenario":["g-scenario-evidence"],"g-slide-external":["g-external-evidence"]
   };
   var index=document.createElement("ol"),questions=document.createElement("div");
@@ -6837,8 +7976,13 @@ function gOrganizeEvidence(R,page){
   for(var slide of page.querySelectorAll("#chapter-summary,#g-report-presentation .g-question-slide")){
     var id=slide.id,question=slide.querySelector(".g-slide-question")?.textContent||"Executive Summary",target="evidence-"+id;
     var li=document.createElement("li");
-    li.innerHTML='<button class="g-linkbtn" type="button" data-chapter="'+target+'">'+esc(question)+'</button>';
+    li.innerHTML='<button class="g-linkbtn" type="button" data-chapter="'+(id==='g-slide-groups'?'g-group-generated-evidence':target)+'">'+esc(question)+'</button>';
     index.append(li);
+    if(id==='g-slide-groups'&&reportGroupScope(R).showGroups){
+      const contextual=document.createElement('li');
+      contextual.innerHTML='<button class="g-linkbtn" type="button" data-chapter="g-box-evidence">Current Group comparison selection</button>';
+      index.append(contextual);
+    }
     var section=document.createElement("section");
     section.id=target;
     section.className="g-evidence-question";
@@ -6847,6 +7991,7 @@ function gOrganizeEvidence(R,page){
       +'<div class="g-evidence-thumbnail"><div class="g-evidence-preview" data-evidence-preview="'+id+'" aria-hidden="true" inert></div>'
       +'<button type="button" data-evidence-slide="'+id+'" aria-label="'+esc("Return to slide: "+question)+'"><span>Return to slide '+gIcon(RETURN_TO_SLIDE_ICON,16)+'</span></button></div>';
     var cards=(entries[id]||[]).map(key=>article.querySelector("#"+key)).filter(Boolean);
+    if(id==='g-slide-groups')section.insertAdjacentHTML('beforeend','<section id="g-group-generated-evidence" aria-labelledby="g-group-generated-title"><h4 id="g-group-generated-title">Evidence for the generated result</h4><div data-group-generated-content></div></section>');
     if(cards.length)section.append(...cards);
     else if(id==="chapter-summary"){
       section.insertAdjacentHTML('beforeend','<p>Trace the briefing to the applicable requirements and the supporting chapter results.</p>');
@@ -6859,17 +8004,6 @@ function gOrganizeEvidence(R,page){
     }
     questions.append(section);
   }
-  for(var [entry,label,preferred,description] of G_EVIDENCE_DETAILS){
-    var detail=article.querySelector("#"+entry);
-    if(!detail)continue;
-    var origin=page.querySelector("#"+preferred)?preferred:"chapter-happened";
-    detail.insertAdjacentHTML("afterbegin",'<h3>'+esc(label)+'</h3><p>'+esc(description)+'</p>');
-    detail.insertAdjacentHTML("beforeend",'<button class="g-linkbtn" type="button" data-evidence-slide="'+origin+'">Return to What Happened</button>');
-    var row=document.createElement("li");
-    row.innerHTML='<button class="g-linkbtn" type="button" data-chapter="'+entry+'">'+esc(label)+'</button>';
-    index.append(row);
-    questions.append(detail);
-  }
   if(index.children.length){
     var contents=document.createElement("section");
     contents.innerHTML="<h3>Evidence by question</h3>";
@@ -6877,7 +8011,9 @@ function gOrganizeEvidence(R,page){
     article.querySelector("#g-evidence-guide").after(contents);
   }
   for(var slide of page.querySelectorAll("#g-report-presentation .g-question-slide")){
-    syncSlideSubtitle(slide);
+    var generated=generatedQuestion(R,slide.id);
+    generated.sources??=gQuestionSources(R,slide.id);
+    syncSlideTitle(slide);
     collectSlideControls(slide.querySelector(".g-slide-content"),slide.querySelector(".g-slide-toolbar"));
     syncTakeawayEvidence(slide);
   }
@@ -6893,13 +8029,23 @@ function gOrganizeEvidence(R,page){
     }
   }
 }
+function generatedQuestion(R,id){
+  var key=id;
+  if(id==='g-slide-groups'&&!reportGroupScope(R).showGroups)key+=':team-unavailable';
+  if(id==='g-slide-recorded-events'&&!dailyEventSourceCurrent(R))key+=':source-unavailable';
+  var questions=observedState(R).generatedQuestions??=new Map();
+  if(!questions.has(key))questions.set(key,{});
+  return questions.get(key);
+}
 function syncTakeawayEvidence(slide,source=slide){
   if(!slide)return;
-  var target='evidence-'+slide.id;
+  var target=slide.id==='g-slide-groups'?'g-group-generated-evidence':'evidence-'+slide.id;
   var reportEvidence=document.getElementById('g-report-evidence');
   if(!reportEvidence?.contains(document.getElementById(target)))return;
   var aside=source.querySelector(".g-slide-takeaway")||slide.querySelector(".g-slide-takeaway");
   if(!aside)return;
+  var result=xR(),generated=generatedQuestion(result,slide.id);
+  if(generated.takeaway)aside.replaceChildren(...generated.takeaway.cloneNode(true).childNodes);
   var footer=aside.querySelector('.g-takeaway-evidence')||document.createElement('footer');
   var links=[...source.querySelectorAll('[data-chapter]')].filter(node=>reportEvidence.contains(document.getElementById(node.dataset.chapter)));
   var link=footer.querySelector('button')||links.find(node=>node.id==='g-trend-evidence-link');
@@ -6911,10 +8057,23 @@ function syncTakeawayEvidence(slide,source=slide){
   }
   footer.className='g-takeaway-evidence';
   link.dataset.chapter=target;
+  if(slide.id==='g-slide-relationships'){
+    const pairs=result.insights?.metric_relationships||[];
+    const selected=observedState(result).relationship;
+    const pair=pairs.find(candidate=>candidate.id===selected)||pairs[0];
+    if(pair)link.dataset.evidenceContext='g-metric-evidence-'+pair.id;
+  }
+  if(slide.id==='g-slide-cart'){
+    const paths=result.insights?.cart_profiles?.paths||[];
+    const selected=observedState(result).cartPath;
+    const path=paths.find(candidate=>String(candidate.id)===selected)||paths[0];
+    if(path)link.dataset.evidenceContext='g-cart-evidence-'+path.id;
+  }
   link.textContent='Evidence';
   link.setAttribute('aria-label','Evidence for '+slide.querySelector('.g-slide-question').textContent);
   footer.replaceChildren(link);
   aside.append(footer);
+  if(!generated.takeaway)generated.takeaway=aside.cloneNode(true);
 }
 function updateSelectedTakeaway(chart){
   var modal=S.modal?.chartMode==="focus"&&S.modal.card===chart?S.modal:null;
@@ -6928,7 +8087,7 @@ function gEvidenceCopy(source){
   copy.querySelectorAll("select").forEach((select,i)=>select.selectedIndex=originals[i].selectedIndex);
   for(var node of [copy,...copy.querySelectorAll("*")]){
     for(var name of ["id","for","aria-labelledby","aria-describedby","aria-controls","name"])node.removeAttribute(name);
-    for(var attribute of [...node.attributes])if(attribute.name.startsWith("data-"))node.removeAttribute(attribute.name);
+    for(var attribute of [...node.attributes])if(attribute.name.startsWith("data-")&&attribute.name!=="data-masked-spec")node.removeAttribute(attribute.name);
   }
   return copy;
 }
@@ -6938,18 +8097,60 @@ function gPrepareEvidence(evidence,presentation){
   for(var section of evidence.querySelectorAll('.g-evidence-question')){
     var source=document.getElementById(section.id.slice("evidence-".length));
     var target=section.querySelector('[data-evidence-claims]');
-    var claim=source.querySelector('.g-slide-takeaway,.g-summary-findings');
+    var claim=source.querySelector('.g-slide-takeaway,.g-summary-readout');
     if(claim&&target){
       var view=gEvidenceCopy(claim);
       view.querySelectorAll('button,footer').forEach(node=>node.remove());
       target.replaceChildren(view);
+      if(source.id==='chapter-summary'){
+        for(const [id,label] of [['evidence-g-slide-requirements','Account requirements and variance'],['evidence-g-slide-stability','Weekly stability']]){
+          if(evidence.querySelector('#'+id))target.insertAdjacentHTML('beforeend','<p><button type="button" class="g-linkbtn" data-chapter="'+id
+            +'" data-evidence-context="'+id+'-generated">'+label+'</button></p>');
+          else if(id==='evidence-g-slide-stability'&&evidence.querySelector('#g-stability-evidence'))
+            target.insertAdjacentHTML('beforeend','<p><button type="button" class="g-linkbtn" data-chapter="g-stability-evidence">'+label+'</button></p>');
+        }
+        for(const button of claim.querySelectorAll('[data-action-evidence]')){
+          const id='g-action-evidence-'+button.dataset.actionEvidence;
+          if(document.getElementById(id))target.insertAdjacentHTML('beforeend','<p><button type="button" class="g-linkbtn" data-chapter="'+id+'">'
+            +esc(button.getAttribute('aria-label'))+'</button></p>');
+        }
+      }
     }
-    gRefreshEvidenceSources(section,R);
+    section.querySelector('[data-generated-evidence]')?.remove();
+    section.querySelector('[data-contextual-evidence-heading]')?.remove();
+    const question=generatedQuestion(R,source.id),generated=question.evidence;
+    if(source.id==='g-slide-groups'){
+      const current=groupView(R), lead=current.presentation?.leads.find(key=>current.dimensions.includes(key));
+      const fixed=groupView(R,lead||current.defaultGroup);
+      const holder=section.querySelector('[data-group-generated-content]');
+      const facts=claim?.querySelector('.g-takeaway-facts');
+      const fact=facts?'<h4>Supporting facts</h4>'+gEvidenceCopy(facts).outerHTML:'';
+      holder.innerHTML=fact+(question.sources?.length?'<ul>'+question.sources.join('')+'</ul>':'')+groupEvidence(R,{...fixed,view:'table'},true);
+      gRefreshEvidenceSources(section,R,true);
+      continue;
+    }
+    const contextual=generated&&section.querySelector('#'+generated.id);
+    const hasCurrentSelection=!!contextual&&contextual.textContent!==generated.text;
+    if(hasCurrentSelection){
+      const original=document.createElement('section');
+      original.dataset.generatedEvidence='';
+      original.id=section.id+'-generated';
+      original.innerHTML='<h4>Evidence for the generated result</h4>';
+      if(question.sources?.length)original.insertAdjacentHTML('beforeend','<ul>'+question.sources.join('')+'</ul>');
+      const copy=generated.copy.cloneNode(true);
+      if(source.id==='g-slide-stability'&&!dailyEventSourceCurrent(R))copy.querySelector('.g-stability-recorded-events')?.remove();
+      original.append(copy);
+      const heading=document.createElement('h4');
+      heading.dataset.contextualEvidenceHeading='';
+      heading.textContent='Evidence for the current selection';
+      contextual.before(original,heading);
+    }
+    gRefreshEvidenceSources(section,R,hasCurrentSelection);
   }
   for(var holder of evidence.querySelectorAll("[data-evidence-copy]")){
     var source=document.getElementById(holder.dataset.evidenceCopy);
     var copy=gEvidenceCopy(source);
-    copy.querySelectorAll(".g-slide-heading,.g-guide,.g-observed-filters,button,svg").forEach(node=>node.remove());
+    copy.querySelectorAll(".g-slide-heading,.g-slide-takeaway,.g-guide,.g-observed-filters,button,svg").forEach(node=>node.remove());
     holder.replaceChildren(...copy.childNodes);
     if(!holder.textContent.trim())holder.innerHTML='<p>No separate supporting detail is available for this question.</p>';
   }
@@ -6961,6 +8162,12 @@ function gShowEvidencePreviews(evidence){
       if(!entry.isIntersecting)continue;
       var holder=entry.target,source=document.getElementById(holder.dataset.evidencePreview);
       var slide=gEvidenceCopy(source);
+      for(const mark of slide.querySelectorAll('.g-requirement-track button.g-requirement-mark')){
+        const glyph=document.createElement('span');
+        glyph.className=mark.className;
+        glyph.style.cssText=mark.style.cssText;
+        mark.replaceWith(glyph);
+      }
       slide.querySelectorAll(".g-guide, button, .g-observed-filters").forEach(node=>node.remove());
       slide.style.width=evidence.previewWidth+"px";
       holder.replaceChildren(slide);
@@ -6984,8 +8191,27 @@ function gReportViews(R){return (S.page==="full-insights"&&R?.full_detail_views)
 function gReportDatasets(R){return (S.page==="full-insights"&&R?.full_detail_datasets_analyzed)||R?.datasets_analyzed;}
 function gHas(R,k){return ((S.page==="full-insights"&&R?.full_detail_sections)||R?.sections||["happened"]).includes(k);}
 function gVisibleChapters(){var R=xR(),n=0;return G_CH.filter(function(c){return G_KEY[c[0]]!==null&&gHas(R,G_KEY[c[0]]);}).map(function(c){var t=c.slice();n++;t[1]="Chapter "+n;t[3]=n+". "+c[2];return t;});}
-function gSummaryReadout(R,tiles){
-  var findings=[],A=R.target_assessment,I=R.insights,F=R.forecast;
+function summaryIndicators(R){
+  const state=observedState(R),assessment=R.target_assessment,overall=assessment?.overall;
+  const {variation,rate}=state.summaryIndicators??={
+    variation:R.account_requirements?.checks?.variation,
+    rate:stabilitySelection(R).rate
+  };
+  const tile=(label,value,detail='')=>'<div class="g-kpi-tile"><div class="g-kpi-top"><span class="g-kpi-label">'+label+'</span></div>'
+    +'<div class="g-kpi-num">'+esc(value)+'</div>'+(detail?'<div class="g-kpi-sub">'+detail+'</div>':'')+'</div>';
+  const periodDetails=(assessment?.periods||[]).filter(period=>requirementsTarget(period)&&Number.isFinite(period.gap))
+    .map(period=>'<div>'+periodLabel(period)+' · '+esc(insSignedGap(period.gap)+' vs '+fcValue(period.target))+'</div>').join('');
+  const gap=overall?.classified&&requirementsTarget(overall)&&Number.isFinite(overall.gap);
+  return '<div class="g-summary-kpis">'
+    +tile('Average',fcValue(R.value),esc(ML()))
+    +tile('Gap to target',gap?insSignedGap(overall.gap):periodDetails?'By period':'Unavailable',
+      gap?esc('Target '+fcValue(overall.target)):periodDetails)
+    +tile('Variance (VSF)',Number.isFinite(variation?.value)?displayNumber(variation.value,2,7):'Unavailable')
+    +tile('Stability',Number.isFinite(rate)?percentNumber(rate*100)+'%':'Unassessed',Number.isFinite(rate)?'Weeks flagged out of control':'')
+    +'</div>';
+}
+function gSummaryReadout(R){
+  var A=R.target_assessment,I=R.insights;
   var observed=headlineText(R),destination="chapter-happened",label="Observed results";
   if(A?.status==="published"){
     var assessed=A.periods.filter(p=>p.target_met===true||p.target_met===false);
@@ -6999,37 +8225,37 @@ function gSummaryReadout(R,tiles){
       observed=ML()+' was on target at '+fcValue(R.value)+'.';
     }
     if(breaches.length)observed+=' '+n0(breaches.length)+(breaches.length===1?" period fell":" periods fell")+" outside the applicable specification limits.";
-    if(latest||breaches.length){
+    if(R.account_requirements&&(latest||breaches.length)){
       destination="g-slide-requirements";label="Performance requirements";
     }
   }
-  findings.push([destination,label,observed]);
-  if(gHas(R,"ahead")&&F&&F.status==="published"){
-    findings.push(["g-slide-projection","Conditional outlook",fcTrajectory(F)+' '+fcCallout(F)]);
-  }
-  var driver=I?.contact_driver_impact?.adverse?.[0];
-  if(gHas(R,"factors")&&gShowsPanel(R,"driver-impact")&&driver){
-    findings.push(["g-factor-driver-impact","Contact driver impact",driver.key+' contributed the largest unfavorable volume-weighted gap in the selected contact mix.']);
-  }
-  var help=I&&gHas(R,"help"),s=help&&gShowsPanel(R,"scenario")&&I.scenario,actions=help?I.cards||[]:[];
-  if(s&&!s.blocked&&I.constraints&&(s.total_lift>0||s.target_beyond_modeled_lift)){
-    var scenario=s.target_beyond_modeled_lift?'From the full-report baseline of '+fcValue(s.baseline)+', the required adoption rate to meet the '+fcValue(s.target)+' scenario target is more than 100%.'
-      :'At '+Math.round(s.adoption*100)+'% of the linked modeled opportunity, the scenario puts '+ml()+' at '+fcValue(s.after)+'.';
-    findings.push(["g-slide-scenario","Improvement scenario",scenario]);
-  }
-  var open=(R.current_actions||[]).filter(a=>a.status==='open'),ranked=help?rankedActionSummary(I):[];
+  var help=I&&gHas(R,"help"),open=(R.current_actions||[]).filter(a=>a.status==='open'),ranked=help?rankedActionSummary(I):[];
   var current=open.length?'<ul>'+open.slice(0,3).map(a=>'<li>'+esc(a.title+(a.owner?' · '+a.owner:''))+'</li>').join('')+'</ul>'
     :'<p class="muted">'+(Array.isArray(R.current_actions)?'No actions were recorded as open at the report cutoff.':'Current actions registry is unavailable.')+'</p>';
-  return '<section class="g-summary-readout g-slide-result" aria-label="Executive summary highlights">'
-    +'<div class="g-slide-visual">'+tiles+'<h2>Key findings</h2><ul class="g-summary-findings">'+findings.map(function([target,label,finding]){
-      return '<li>'+esc(finding)+' <button type="button" class="g-linkbtn" data-chapter="'+target+'">'+esc(label)+'</button></li>';
-    }).join("")+'</ul></div>'
-    +'<div class="g-summary-action"><h2>What to review</h2><h3>Recorded open actions</h3>'+current
-    +'<h3>Recommended actions</h3>'+(ranked.length?'<ol>'+ranked.map(c=>'<li>'+esc(insActionTitle(c)+' · '+insActionStatus(c))+'</li>').join('')+'</ol>'
-      :actions.length?'<p>Eligible reviews are available. No action has a positive, available priority score.</p>':'<p>No eligible recommendations are available.</p>')
-    +(actions.length?'<button type="button" class="g-linkbtn" data-chapter="g-slide-actions">Review the action cards</button>':'')
+  var profile=S.configSummary?.operating_profile||{},scope=R.scope||{};
+  var context=[profile.account_name||scope.account,profile.industry,
+    scope.lines_of_business?.length?'Lines of Business '+scope.lines_of_business.join(', '):null,chartScopeText(R,'')].filter(Boolean).join(' · ');
+  var recommendations=ranked.map(card=>{
+    const title=insActionTitle(card),index=I.cards.indexOf(card),pool=card.pool_allocations?.[0];
+    const finding=pool&&Number.isFinite(pool.share)
+      ?pool.level2+' accounted for '+percentNumber(pool.share*100)+'% of recorded controllable occurrences.'
+      :card.worsening_available&&Number.isFinite(card.first_half)&&Number.isFinite(card.second_half)
+        ?ML()+' was '+fcValue(card.first_half)+' in the first calendar half and '+fcValue(card.second_half)+' in the second.':'';
+    return {title,finding,item:'<li><strong>'+esc(title)+'</strong><div>'+esc(insActionStatus(card))+'</div>'
+      +'<button type="button" class="g-linkbtn" data-action-evidence="'+index+'" aria-label="'
+      +esc('Evidence for '+title)+'">Evidence</button></li>'};
+  });
+  var keyFindings=recommendations.filter(item=>item.finding);
+  return '<section class="g-summary-readout" aria-label="Executive summary highlights">'
+    +(context?'<p class="g-summary-context">'+esc(context)+'</p>':'')+summaryIndicators(R)
+    +'<p>'+esc(observed)+' <button type="button" class="g-linkbtn" data-chapter="'+destination+'">'+label+'</button></p>'
+    +'<div class="g-slide-result"><div class="g-slide-visual"><h2>Recommended actions</h2>'
+    +(recommendations.length?'<ol>'+recommendations.map(item=>item.item).join('')+'</ol>':'<p>No qualified recommendation is available for this selection.</p>')
+    +(keyFindings.length?'<h2>Key findings</h2><ul class="g-summary-findings">'+keyFindings.map(item=>'<li><strong>'+esc(item.title)
+      +'</strong> · '+esc(item.finding)+'</li>').join('')+'</ul>':'')+'</div>'
+    +'<div class="g-summary-action"><h2>Recorded open actions</h2>'+current
     +(help&&I.external_potential?.priorities?.length?'<p><button type="button" class="g-linkbtn" data-chapter="g-slide-external">See priorities for external involvement</button></p>':'')+'</div>'
-    +'</section>';
+    +'</div></section>';
 }
 function gInsights(){
   S.xblocks=[];var R=xR();if(!R)return '<h1>Insights</h1>';
@@ -7038,15 +8264,6 @@ function gInsights(){
     +'<button type="button" class="btn secondary g-export-launcher" id="g-export-presentation" aria-haspopup="dialog">Export presentation</button></div>';
   if(R.value===null)return '<div class="g-insights-viewport-container">'+tools+withR(R,pageInsights)+'</div>';
   var views=gReportViews(R);
-  var scoring=R.metric?.scoring;
-  var scale=scoring?.scoring_type==="scale"?' · '+scoring.scale_start+'–'+scoring.scale_end+' scale':'';
-  var assessment=R.target_assessment,overall=assessment?.overall;
-  var reference=overall?.classified&&Number.isFinite(overall.target)
-    ?'Target '+fcValue(overall.target)+' · '+(overall.gap===0?'On target':insDifferenceSize(overall.gap)+' '+(overall.gap>0?'above':'below')+' target')
-    :assessment?.multiple_targets?'Target changes during the report period.':'';
-  var tiles='<div class="g-kpi-tile"><div class="g-kpi-top"><span class="g-kpi-label">'+esc(ML()+scale)+'</span></div>'
-    +'<div class="g-kpi-num">'+esc(fcValue(R.value))+'</div><div class="g-kpi-sub">'+n0(R.count)+' '+esc(gCountLabel(R).toLowerCase())+'</div>'
-    +(reference?'<p>'+esc(reference)+'</p>':'')+'</div>';
   var cardDesc={"chapter-happened":views.indexOf("time")!==-1?"Observed daily "+ml()+".":"Observed "+ml()+" and group comparisons.","chapter-ahead":R.forecast&&R.forecast.status==="published"?"The next 13 weeks, if the recent pattern continues.":"No forecast is shown.","chapter-factors":R.insights?"Where "+ml()+" differs, with the evidence.":"Planned analytics · not calculated.","chapter-help":R.insights?"Actions the evidence supports.":"Planned analytics · not calculated.","chapter-evidence":"How each figure was produced."};
   var deck='<div class="g-light-grey-chapter-deck" id="summaryRoadmapDeck"><div class="g-deck-top-label-row"><h2>In this report</h2></div><div class="g-deck-cards-grid">'
    +gVisibleChapters().map(function(c){return '<button type="button" class="g-white-chapter-card" data-chapter="'+c[0]+'"><span class="g-card-ch-title">'+esc(c[2])+'</span><span class="g-card-ch-desc">'+esc(cardDesc[c[0]])+'</span></button>';}).join("")+'</div></div>';
@@ -7056,7 +8273,7 @@ function gInsights(){
    +'<section class="g-slide-frame" id="chapter-summary" aria-labelledby="g-sum-h"'+xb("Executive summary","calc")+'><header class="g-slide-heading">'
    +'<div class="g-report-headline-row"><div class="g-report-headline-block"><h1 id="g-sum-h" tabindex="-1">Executive Summary</h1>'
    +'</div>'+tools+'</div></header>'
-   +'<div class="g-slide-content">'+gSummaryReadout(R,tiles)
+   +'<div class="g-slide-content">'+gSummaryReadout(R)
    +'<p class="g-summary-report-evidence"><button type="button" class="g-linkbtn" data-chapter="chapter-evidence">See supporting evidence</button></p>'
    +'<div class="g-summary-bottom-dock">'+deck+'</div></div></section>'
    +gCh1(R)+(gHas(R,"factors")?gCh3(R):"")+(gHas(R,"ahead")?gCh2(R):"")+(gHas(R,"help")?gCh4(R):"")
@@ -7071,7 +8288,7 @@ var G_SLIDE_NAV_LABELS={
   "g-slide-distribution":"Agent distribution","g-slide-agents":"Agent and group heatmap",
   "g-slide-relationships":"Weekly relationships","g-factor-comparisons":"Group vs. rest",
   "g-factor-direct-gaps":"Group-to-group gaps","g-factor-agent-groups":"Agent cohorts",
-  "g-factor-period-change":"Work mix and change","g-slide-contact-performance":"Contact type performance",
+  "g-factor-period-change":"Work mix and change",
   "g-factor-driver-impact":"Contact driver impact","g-factor-constraints":"Controllable constraints",
   "g-factor-shortfalls":"Component shortfalls","g-slide-component-movement":"Component changes",
   "g-slide-component-relationships":"Component relationships","g-slide-cart":"Historical profiles",
@@ -7088,8 +8305,8 @@ function gBuildInsightsNav(presentation,previousNav){
       var questions=[...chapter.querySelectorAll(".g-question-slide")].map(slide=>
         '<li>'+link(slide.id,G_SLIDE_NAV_LABELS[slide.id]||slide.querySelector("h3").textContent)+'</li>').join("");
       if(chapter.id==="chapter-happened"){
-        questions+=G_EVIDENCE_DETAILS.filter(([entry])=>document.getElementById(entry)).map(([entry,label])=>
-          '<li>'+link(entry,label+' in Evidence')+'</li>').join("");
+        if(presentation.querySelector('#g-slide-groups')&&reportGroupScope(xR()).showGroups)
+          questions+='<li>'+link('g-box-evidence','Current Group comparison selection in Evidence')+'</li>';
       }
       var toggle=questions?'<button type="button" class="g-nav-btn g-chapter-toggle" data-chapter-toggle="'+listId
         +'" aria-controls="'+listId+'" aria-expanded="false" aria-label="'+esc(title+' questions')
@@ -7176,7 +8393,7 @@ function gUpdateSlideNavigation(presentation,dock,atEnd){
   next.dataset.chapter=slides[active+1]?.id||"chapter-evidence";
   next.setAttribute("aria-label",slides[active+1]?"Next slide":"Open Evidence");
 }
-function gReturnFromEvidence(){
+function gReturnFromEvidence(restoreFocus=true){
   var page=document.getElementById("g-report-evidence"),presentation=document.getElementById("g-report-presentation");
   if(!page||!presentation)return;
   var origin=page.reportOrigin;
@@ -7184,6 +8401,7 @@ function gReturnFromEvidence(){
   page.hidden=true;
   presentation.hidden=false;
   sizeChartTables();
+  restoreGroupScroll(presentation.querySelector('#g-observed-comparison'));
   window.scrollTo({top:origin?.top||0,behavior:"instant"});
   var nav=document.getElementById("g-insights-nav");
   nav.activeChapter=origin?.activeChapter;
@@ -7195,11 +8413,13 @@ function gReturnFromEvidence(){
   }
   gNav();
   if(origin)nav.closest("nav").scrollTop=origin.sidebarScroll;
-  (origin?.trigger?.isConnected?origin.trigger:document.getElementById("g-sum-h")).focus({preventScroll:true});
+  if(restoreFocus)(origin?.trigger?.isConnected?origin.trigger:document.getElementById("g-sum-h")).focus({preventScroll:true});
 }
 function gGoChapter(id,trigger){
   var el=document.getElementById(id);if(!el)return;var rm=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if(el.closest("#g-report-presentation")?.hidden)gReturnFromEvidence();
+  var context=trigger?.dataset.evidenceContext&&document.getElementById(trigger.dataset.evidenceContext);
+  if(context&&el.contains(context))el=context;
+  if(el.closest("#g-report-presentation")?.hidden)gReturnFromEvidence(false);
   var evidence=el.closest("#g-report-evidence");
   if(evidence?.hidden){
     var presentation=document.getElementById("g-report-presentation");
@@ -7209,8 +8429,6 @@ function gGoChapter(id,trigger){
       sidebarScroll:nav.closest("nav").scrollTop,
       openChapter:nav.querySelector('[data-chapter-toggle][aria-expanded="true"]')?.dataset.chapterToggle
     };
-    evidence.querySelector('#g-return-from-evidence').textContent=
-      el.closest('#evidence-g-slide-recorded-events')?'← Return to Recorded events':'← Back to presentation';
     var guide=presentation.querySelector(".g-guide.is-open");
     if(guide){
       var originRect=evidence.reportOrigin.trigger?.getBoundingClientRect();
@@ -7230,7 +8448,7 @@ function gGoChapter(id,trigger){
     var slide=el.closest(".g-question-slide");
     if(slide)slide.style.setProperty("--report-heading-height",slide.querySelector(".g-slide-heading").offsetHeight+"px");
   }
-  var behavior=rm||trigger?.dataset.slideStep||trigger?.closest("#g-insights-nav")?"instant":"smooth";
+  var behavior=rm||trigger?.dataset.slideStep?"instant":"smooth";
   if(id==="chapter-summary")window.scrollTo({top:0,behavior:behavior});
   else el.scrollIntoView({behavior:behavior,block:"start"});
   var hd=el.matches("h1,h2,h3,h4")?el:el.querySelector("h1,h2,h3,h4")||el;if(!hd.hasAttribute("tabindex"))hd.setAttribute("tabindex","-1");hd.focus({preventScroll:true});
@@ -7529,14 +8747,33 @@ document.addEventListener("click",function(e){
     (forward?owner.lastElementChild.querySelector(".g-guide-pages button:last-child"):owner.lastElementChild.querySelector(".g-guide-pages button")).focus({preventScroll:true});
     return;
   }
+  if(t.dataset.groupStep){
+    const select=t.closest('[data-chart-selection]').querySelector('select');
+    const option=select.options[select.selectedIndex+Number(t.dataset.groupStep)];
+    if(option){
+      select.value=option.value;
+      const id=t.id;
+      groupChangeChoice(select);
+      const step=document.getElementById(id);
+      (step&&!step.disabled?step:document.getElementById(select.id))?.focus({preventScroll:true});
+    }
+    return;
+  }
+  if(t.dataset.groupOpen){
+    const R=xR(), state=observedState(R);
+    Object.assign(state,{groupDimension:t.dataset.groupOpen,groupLetter:"",groupPin:null,groupScroll:null,resetGroupScroll:true});
+    setReportView("box","chart");
+    updateChartEvidence("box",R);
+    document.getElementById("g-box-chart-heading")?.focus({preventScroll:true});
+    return;
+  }
   if(t.dataset.relationshipStep){
-    if(t.getAttribute('aria-disabled')==='true')return;
     var choice=t.closest('[data-chart-selection]').querySelector('select');
     var option=choice.options[choice.selectedIndex+Number(t.dataset.relationshipStep)];
     if(option){
       choice.value=option.value;
       choice.dispatchEvent(new Event('change',{bubbles:true}));
-      t.focus({preventScroll:true});
+      (t.disabled?choice:t).focus({preventScroll:true});
     }
     return;
   }
@@ -7611,10 +8848,9 @@ document.addEventListener("click",function(e){
     return;
   }
   if(id==="g-return-from-evidence"){gReturnFromEvidence();return;}
+  if(t.hasAttribute('data-action-evidence')){gGoChapter('g-action-evidence-'+t.dataset.actionEvidence,t);return;}
   if(t.dataset.evidenceSlide){
-    var origin=document.getElementById("g-report-evidence").reportOrigin;
-    if(origin?.trigger?.closest(".g-question-slide")?.id===t.dataset.evidenceSlide)gReturnFromEvidence();
-    else gGoChapter(t.dataset.evidenceSlide,t);
+    gGoChapter(t.dataset.evidenceSlide,t);
     return;
   }
   if(t.dataset.chapter){gGoChapter(t.dataset.chapter,t);return;}
@@ -7671,8 +8907,10 @@ function renderModal(){
   }
   if(S.modal.chartMode==="focus"){
     var pane=dialog.querySelector(".g-modal-scroll-pane");
+    var historicalActions=dialog.querySelector(".g-historical-focus-actions");
+    if(historicalActions&&S.modal.guide)historicalActions.prepend(S.modal.guide);
     if(S.modal.toolbar){
-      if(S.modal.guide)S.modal.toolbar.append(S.modal.guide);
+      if(!historicalActions&&S.modal.guide)S.modal.toolbar.append(S.modal.guide);
       pane.before(S.modal.toolbar);
     }
     S.modal.card.querySelectorAll(".g-table-preview").forEach(node=>node.classList.remove("g-table-preview"));
@@ -7733,6 +8971,7 @@ function renderShell(){
       }else gBuildInsightsNav(presentation,sameReport?previousInsightsNav:null);
       if(!keepEvidence)gOrganizeEvidence(xR(),page);
       gNav();
+      restoreGroupScroll(presentation.querySelector('#g-observed-comparison'));
       if(sameReport)document.querySelector("#side>nav").scrollTop=sidebarScroll||0;
       sizeChartTables();
     }
